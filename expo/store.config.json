@@ -1,0 +1,36 @@
+{
+  "configVersion": 0,
+  "apple": {
+    "info": {
+      "en-US": {
+        "title": "Lectoria: Book Library",
+        "subtitle": "Discover, Search and Save Read",
+        "description": "Lectoria is a home for the books you want to read.\n\nBrowse your home feed, search for your next story, and open a book page to see its details. Save the titles that catch your eye and find them again in your personal library.\n\nA profile tab keeps your reading life in one place, and notifications can nudge you back to what you were reading. Smooth animations, haptic feedback and a clean, modern design make every visit feel calm and focused.\n\nOpen Lectoria, find a book, and start building your shelf.",
+        "keywords": [
+          "reading",
+          "books",
+          "novel",
+          "ebook",
+          "reader",
+          "shelf",
+          "bookshelf",
+          "catalog",
+          "tracker",
+          "reviews",
+          "list",
+          "literature"
+        ],
+        "promoText": ""
+      }
+    }
+  },
+  "play": {
+    "info": {
+      "en-US": {
+        "title": "Lectoria: Book Library",
+        "shortDescription": "Discover books, search titles and keep your reading library in one place.",
+        "fullDescription": "Lectoria helps readers discover new books and keep track of the ones they love. From the first tap, the app puts a browsable home feed in front of you, so finding something to read feels effortless.\n\nLooking for a specific title? The search tab lets you look through books quickly. Open any book to see its own detail page, then save it so it is ready when you are.\n\nYour library tab gathers every saved book in a single, tidy collection. Instead of scrolling through notes or screenshots, you can return to your reading list whenever you like. A profile tab keeps your personal reading space organized, and optional notifications can remind you to pick up where you left off.\n\nThe design is clean and modern, with smooth transitions, subtle haptic feedback and easy navigation between home, search, library and profile. Everything is built to keep attention on the books rather than on menus.\n\nWhether you read novels, non-fiction or a bit of everything, this app gives your list a home. Install it, explore the feed, search for a title and start building your own shelf today."
+      }
+    }
+  }
+}
