@@ -1,23 +1,36 @@
 import { describe, expect, test } from "bun:test";
 
-import { type Book, filterByFormat, searchBooks, sortBooks } from "./catalog";
+import {
+  type Book,
+  filterByFormat,
+  filterByStatus,
+  isCurrent,
+  isFinished,
+  joinBooks,
+  searchBooks,
+  sortBooks,
+  weekOf,
+} from "./catalog";
 
 const book = (over: Partial<Book> & { id: string; title: string }): Book => ({
   author: null,
   category: null,
+  description: null,
   collections: [],
+  collectionIds: [],
+  files: [],
   formats: ["EPUB"],
-  addedDaysAgo: 0,
+  addedAt: 0,
   cover: null,
   tone: "sun",
   ...over,
 });
 
 const books = [
-  book({ id: "a", title: "Les Misérables", author: "Victor Hugo", formats: ["MP3"], addedDaysAgo: 9, category: "Classique" }),
-  book({ id: "b", title: "Candide", author: "Voltaire", formats: ["EPUB"], addedDaysAgo: 2, collections: ["Classiques"] }),
-  book({ id: "c", title: "Carnet", formats: ["CBZ"], addedDaysAgo: 5 }),
-  book({ id: "d", title: "Monte-Cristo", author: "Alexandre Dumas", formats: ["EPUB", "M4B"], addedDaysAgo: 1 }),
+  book({ id: "a", title: "Les Misérables", author: "Victor Hugo", formats: ["MP3"], addedAt: 100, category: "Classique" }),
+  book({ id: "b", title: "Candide", author: "Voltaire", formats: ["EPUB"], addedAt: 800, collections: ["Classiques"] }),
+  book({ id: "c", title: "Carnet", formats: ["CBZ"], addedAt: 500 }),
+  book({ id: "d", title: "Monte-Cristo", author: "Alexandre Dumas", formats: ["EPUB", "M4B"], addedAt: 900 }),
 ];
 
 describe("library filters", () => {
@@ -52,5 +65,44 @@ describe("search", () => {
   });
   test("an empty query returns nothing", () => {
     expect(searchBooks(books, "  ")).toEqual([]);
+  });
+});
+
+describe("progress", () => {
+  const record = { id: "x", title: "X", author: null, category: null, description: null, cover: null, tone: "sun" as const, addedAt: 1, collectionIds: ["c1"] };
+  const file = (id: string, format: "EPUB" | "M4B") => ({ id, bookId: "x", format, name: id, size: 1, uri: null });
+
+  test("digital and audio progress are stored and shown separately", () => {
+    const [joined] = joinBooks({
+      books: [record],
+      files: [file("f1", "EPUB"), file("f2", "M4B")],
+      progress: [{ bookId: "x", kind: "read", fraction: 0.4, updatedAt: 1 }],
+      collections: [{ id: "c1", name: "Classiques", createdAt: 1 }],
+    });
+    expect(joined.readProgress).toBe(0.4);
+    expect(joined.audioProgress).toBe(0);
+    expect(joined.collections).toEqual(["Classiques"]);
+  });
+  test("a book has no progress for a kind of file it lacks", () => {
+    const [joined] = joinBooks({ books: [record], files: [file("f1", "EPUB")], progress: [], collections: [] });
+    expect(joined.audioProgress).toBeUndefined();
+  });
+  test("in progress means started and not finished", () => {
+    expect(isCurrent({ readProgress: 0.3 })).toBe(true);
+    expect(isCurrent({ readProgress: 0 })).toBe(false);
+    expect(isFinished({ readProgress: 1, audioProgress: 0.2 })).toBe(true);
+    const list = [{ readProgress: 0.3 }, { readProgress: 1 }, { audioProgress: 0 }];
+    expect(filterByStatus(list, "current")).toEqual([{ readProgress: 0.3 }]);
+    expect(filterByStatus(list, "finished")).toEqual([{ readProgress: 1 }]);
+  });
+});
+
+describe("statistics", () => {
+  test("the week shows only minutes that were really logged", () => {
+    // Wednesday 23 December 2026: the week runs from Monday 21 to Sunday 27.
+    const week = weekOf([{ day: "2026-12-22", read: 30, listened: 10 }, { day: "2026-12-14", read: 99, listened: 0 }], new Date(2026, 11, 23));
+    expect(week.map((d) => d.day)).toEqual(["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27"]);
+    expect(week.map((d) => d.read)).toEqual([0, 30, 0, 0, 0, 0, 0]);
+    expect(week[1].listened).toBe(10);
   });
 });

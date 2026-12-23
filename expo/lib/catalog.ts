@@ -5,35 +5,96 @@ export const READING_FORMATS: readonly Format[] = ["EPUB", "PDF", "CBZ"];
 export const AUDIO_FORMATS: readonly Format[] = ["MP3", "M4A", "M4B", "WAV", "AAC"];
 
 export type Tone = "sun" | "tangerine" | "teal" | "magenta";
+export const TONES: readonly Tone[] = ["sun", "tangerine", "teal", "magenta"];
 
-export type Book = {
+// Stored records. Books, their files and their progress are kept apart, as are digital and audio progress.
+
+export type BookRecord = {
   id: string;
   title: string;
-  /** Missing metadata never blocks a book: author, cover and category can all be absent. */
+  /** Missing metadata never blocks a book: author, cover, category and description can all be absent. */
   author: string | null;
   category: string | null;
-  collections: string[];
+  description: string | null;
+  /** A file or data URI, `sample:<name>` for an example cover, or null for the drawn replacement cover. */
+  cover: string | null;
+  tone: Tone;
+  addedAt: number;
+  lastOpenedAt?: number;
+  collectionIds: string[];
+  /** Example book, added on request and never counted in statistics. */
+  sample?: boolean;
+};
+
+export type BookFile = {
+  id: string;
+  bookId: string;
+  format: Format;
+  name: string;
+  size: number;
+  /** Where the file is kept on the device; null when this device could not keep it. */
+  uri: string | null;
+};
+
+export type ProgressKind = "read" | "audio";
+export type Progress = { bookId: string; kind: ProgressKind; fraction: number; label?: string; updatedAt: number };
+export type Collection = { id: string; name: string; createdAt: number };
+/** Minutes really spent reading and listening on one day (`YYYY-MM-DD`), written by the readers. */
+export type Activity = { day: string; read: number; listened: number };
+
+/** A book as screens show it: its record joined with its files, collections and progress. */
+export type Book = BookRecord & {
   formats: Format[];
-  /** 0 to 1; undefined when the book has no file of that kind. Digital and audio progress are kept apart. */
+  files: BookFile[];
+  collections: string[];
+  /** 0 to 1; undefined when the book has no file of that kind. */
   readProgress?: number;
   audioProgress?: number;
   readPosition?: string;
   audioPosition?: string;
-  description?: string;
-  addedDaysAgo: number;
-  lastOpenedMinutesAgo?: number;
-  cover: number | null;
-  tone: Tone;
 };
 
+export type LibraryData = { books: BookRecord[]; files: BookFile[]; progress: Progress[]; collections: Collection[] };
+
+export function joinBooks(data: LibraryData): Book[] {
+  const names = new Map(data.collections.map((c) => [c.id, c.name]));
+  return data.books.map((record) => {
+    const files = data.files.filter((f) => f.bookId === record.id);
+    const formats = [...new Set(files.map((f) => f.format))];
+    const of = (kind: ProgressKind) => data.progress.find((p) => p.bookId === record.id && p.kind === kind);
+    const read = of("read");
+    const audio = of("audio");
+    return {
+      ...record,
+      files,
+      formats,
+      collections: record.collectionIds.map((id) => names.get(id)).filter((n): n is string => !!n),
+      readProgress: formats.some((f) => !isAudio(f)) ? (read?.fraction ?? 0) : undefined,
+      audioProgress: formats.some(isAudio) ? (audio?.fraction ?? 0) : undefined,
+      readPosition: read?.label,
+      audioPosition: audio?.label,
+    };
+  });
+}
+
 export type FormatFilter = "all" | "EPUB" | "PDF" | "CBZ" | "audio";
+export type StatusFilter = "all" | "current" | "finished";
 export type SortKey = "added" | "title" | "author";
 export type SearchScope = "all" | "title" | "author" | "category" | "collection";
 
 export const isAudio = (f: Format) => AUDIO_FORMATS.includes(f);
-export const hasAudio = (b: Book) => b.formats.some(isAudio);
-export const hasReading = (b: Book) => b.formats.some((f) => !isAudio(f));
-export const isPaired = (b: Book) => hasAudio(b) && hasReading(b);
+export const hasAudio = (b: Pick<Book, "formats">) => b.formats.some(isAudio);
+export const hasReading = (b: Pick<Book, "formats">) => b.formats.some((f) => !isAudio(f));
+export const isPaired = (b: Pick<Book, "formats">) => hasAudio(b) && hasReading(b);
+
+type Progressed = Pick<Book, "readProgress" | "audioProgress">;
+const parts = (b: Progressed) => [b.readProgress, b.audioProgress].filter((p): p is number => p !== undefined);
+/** The furthest of the two progressions, for a single bar; each stays shown on its own in the book page. */
+export const mainProgress = (b: Progressed) => Math.max(0, ...parts(b));
+/** Finished when a version has been completed. */
+export const isFinished = (b: Progressed) => parts(b).some((p) => p >= 1);
+/** Started and not finished. */
+export const isCurrent = (b: Progressed) => !isFinished(b) && parts(b).some((p) => p > 0);
 
 /** Lowercase without accents, so "misérables" finds "Miserables". */
 export function fold(text: string): string {
@@ -44,15 +105,21 @@ export function fold(text: string): string {
     .trim();
 }
 
-export function filterByFormat(books: readonly Book[], filter: FormatFilter): Book[] {
+export function filterByFormat<B extends Pick<Book, "formats">>(books: readonly B[], filter: FormatFilter): B[] {
   if (filter === "all") return [...books];
   if (filter === "audio") return books.filter(hasAudio);
   return books.filter((b) => b.formats.includes(filter));
 }
 
-export function sortBooks(books: readonly Book[], key: SortKey): Book[] {
+export function filterByStatus<B extends Progressed>(books: readonly B[], status: StatusFilter): B[] {
+  if (status === "current") return books.filter(isCurrent);
+  if (status === "finished") return books.filter(isFinished);
+  return [...books];
+}
+
+export function sortBooks<B extends Pick<Book, "title" | "author" | "addedAt">>(books: readonly B[], key: SortKey): B[] {
   const list = [...books];
-  if (key === "added") return list.sort((a, b) => a.addedDaysAgo - b.addedDaysAgo);
+  if (key === "added") return list.sort((a, b) => b.addedAt - a.addedAt);
   if (key === "title") return list.sort((a, b) => fold(a.title).localeCompare(fold(b.title), "fr"));
   // Books without an author go last instead of being hidden.
   return list.sort((a, b) => {
@@ -62,7 +129,11 @@ export function sortBooks(books: readonly Book[], key: SortKey): Book[] {
   });
 }
 
-export function searchBooks(books: readonly Book[], query: string, scope: SearchScope = "all"): Book[] {
+export function searchBooks<B extends Pick<Book, "title" | "author" | "category" | "collections">>(
+  books: readonly B[],
+  query: string,
+  scope: SearchScope = "all",
+): B[] {
   const q = fold(query);
   if (!q) return [];
   const has = (value: string | null | undefined) => !!value && fold(value).includes(q);
@@ -79,7 +150,7 @@ export function searchBooks(books: readonly Book[], query: string, scope: Search
   });
 }
 
-export function countBy(books: readonly Book[], pick: (b: Book) => string[]): { name: string; count: number }[] {
+export function countBy<B>(books: readonly B[], pick: (b: B) => string[]): { name: string; count: number }[] {
   const counts = new Map<string, number>();
   for (const b of books) for (const name of pick(b)) counts.set(name, (counts.get(name) ?? 0) + 1);
   return [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name, "fr"));
@@ -89,17 +160,24 @@ export function percent(progress: number): string {
   return `${Math.round(progress * 100)} %`;
 }
 
-export function agoLabel(minutes: number): string {
-  if (minutes < 60) return `il y a ${Math.max(1, Math.round(minutes))} min`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `il y a ${hours} h`;
-  const days = Math.round(hours / 24);
-  return days === 1 ? "hier" : `il y a ${days} jours`;
+/** Local calendar day of a moment, as `YYYY-MM-DD`. */
+export function dayKey(date: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
-export function durationLabel(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (h === 0) return `${m} min`;
-  return m === 0 ? `${h} h` : `${h} h ${String(m).padStart(2, "0")}`;
+/** The seven days of the week that holds `now`, Monday first, each with the minutes really logged (0 when none). */
+export function weekOf(activity: readonly Activity[], now: Date): Activity[] {
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  return Array.from({ length: 7 }, (_, i) => {
+    const day = dayKey(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i));
+    const entry = activity.find((a) => a.day === day);
+    return { day, read: entry?.read ?? 0, listened: entry?.listened ?? 0 };
+  });
+}
+
+export function sizeLabel(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1).replace(".", ",")} Go`;
+  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} Mo`;
+  return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
 }
