@@ -1,4 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
+import { useEffect } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -9,13 +10,16 @@ import { Icon } from "@/components/lectoria/Icon";
 import { T } from "@/components/lectoria/T";
 import { hasAudio, hasReading, isPaired, percent } from "@/lib/catalog";
 import { readable } from "@/lib/layout";
-import { useBook } from "@/lib/library";
+import { markOpened, useBook } from "@/lib/library";
 import { useSoon } from "@/lib/soon";
 
 export default function BookScreen() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const book = useBook(id);
+  useEffect(() => {
+    if (id) markOpened(id);
+  }, [id]);
   const soon = useSoon();
   const back = () => (router.canGoBack() ? router.back() : router.replace("/"));
 

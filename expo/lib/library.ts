@@ -1,27 +1,66 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
 
-import type { Book } from "./catalog";
+import type { Activity, Book, BookFile, BookRecord, Format, LibraryData, Progress, Tone } from "./catalog";
+import { joinBooks } from "./catalog";
+import type { LanguageChoice } from "./i18n/translate";
 
 export type ReaderTheme = "clair" | "sombre" | "sepia";
 
-// Example library shown at first launch, cleared in one action from Profil.
-const SAMPLES: Book[] = [
+/** Everything kept on the device. Books, files and progress stay separate records. */
+type Stored = { data: LibraryData; activity: Activity[]; readerTheme: ReaderTheme; language: LanguageChoice };
+type State = Stored & {
+  /** `data` joined for the screens. */
+  books: Book[];
+  /** False until the saved library has been read from the device. */
+  ready: boolean;
+};
+
+const STORAGE_KEY = "lectoria.library.v1";
+const EMPTY: Stored = {
+  data: { books: [], files: [], progress: [], collections: [] },
+  activity: [],
+  readerTheme: "clair",
+  language: "system",
+};
+
+// Example books: added only on request, flagged `sample`, never counted in statistics.
+type Sample = {
+  id: string;
+  title: string;
+  author: string | null;
+  category: string | null;
+  description?: string;
+  collections: string[];
+  formats: Format[];
+  read?: [number, string];
+  audio?: [number, string];
+  addedDaysAgo: number;
+  openedMinutesAgo?: number;
+  cover: boolean;
+  tone: Tone;
+};
+
+const SAMPLE_COLLECTIONS = [
+  { id: "sample-classiques", name: "Classiques" },
+  { id: "sample-hiver", name: "À finir cet hiver" },
+];
+
+const SAMPLES: Sample[] = [
   {
     id: "monte-cristo",
     title: "Le Comte de Monte-Cristo",
     author: "Alexandre Dumas",
     category: "Aventure",
-    collections: ["Classiques", "À finir cet hiver"],
+    collections: ["sample-classiques", "sample-hiver"],
     formats: ["EPUB", "M4B"],
-    readProgress: 0.42,
-    audioProgress: 0.31,
-    readPosition: "Chapitre 48 · page 512 sur 1 216",
-    audioPosition: "Chapitre 36 · 32 h 10 restantes",
+    read: [0.42, "Chapitre 48 · page 512 sur 1 216"],
+    audio: [0.31, "Chapitre 36 · 32 h 10 restantes"],
     description:
       "Accusé à tort et enfermé au château d'If, Edmond Dantès s'évade, trouve un trésor et revient sous un autre nom régler ses comptes.",
     addedDaysAgo: 21,
-    lastOpenedMinutesAgo: 95,
-    cover: require("../assets/covers/monte-cristo.jpg"),
+    openedMinutesAgo: 95,
+    cover: true,
     tone: "tangerine",
   },
   {
@@ -29,14 +68,13 @@ const SAMPLES: Book[] = [
     title: "Vingt mille lieues sous les mers",
     author: "Jules Verne",
     category: "Aventure",
-    collections: ["Classiques"],
+    collections: ["sample-classiques"],
     formats: ["EPUB"],
-    readProgress: 0.68,
-    readPosition: "Deuxième partie · page 301 sur 442",
+    read: [0.68, "Deuxième partie · page 301 sur 442"],
     description: "À bord du Nautilus, le professeur Aronnax découvre les fonds marins aux côtés de l'énigmatique capitaine Nemo.",
     addedDaysAgo: 34,
-    lastOpenedMinutesAgo: 60 * 26,
-    cover: require("../assets/covers/vingt-mille-lieues.jpg"),
+    openedMinutesAgo: 60 * 26,
+    cover: true,
     tone: "teal",
   },
   {
@@ -44,14 +82,13 @@ const SAMPLES: Book[] = [
     title: "Arsène Lupin, gentleman-cambrioleur",
     author: "Maurice Leblanc",
     category: "Policier",
-    collections: ["À finir cet hiver"],
+    collections: ["sample-hiver"],
     formats: ["M4B"],
-    audioProgress: 0.15,
-    audioPosition: "Chapitre 2 · 5 h 40 restantes",
+    audio: [0.15, "Chapitre 2 · 5 h 40 restantes"],
     description: "Neuf aventures du plus élégant des voleurs, toujours un coup d'avance sur l'inspecteur Ganimard.",
     addedDaysAgo: 6,
-    lastOpenedMinutesAgo: 60 * 50,
-    cover: require("../assets/covers/lupin.jpg"),
+    openedMinutesAgo: 60 * 50,
+    cover: true,
     tone: "magenta",
   },
   {
@@ -59,14 +96,13 @@ const SAMPLES: Book[] = [
     title: "Le Tour du monde en quatre-vingts jours",
     author: "Jules Verne",
     category: "Aventure",
-    collections: ["Classiques"],
+    collections: ["sample-classiques"],
     formats: ["PDF"],
-    readProgress: 1,
-    readPosition: "Terminé",
+    read: [1, "Terminé"],
     description: "Phileas Fogg parie qu'il fera le tour du monde en quatre-vingts jours, pas un de plus.",
     addedDaysAgo: 58,
-    lastOpenedMinutesAgo: 60 * 24 * 9,
-    cover: require("../assets/covers/tour-du-monde.jpg"),
+    openedMinutesAgo: 60 * 24 * 9,
+    cover: true,
     tone: "tangerine",
   },
   {
@@ -76,13 +112,11 @@ const SAMPLES: Book[] = [
     category: "Fantastique",
     collections: [],
     formats: ["EPUB", "MP3"],
-    readProgress: 0,
-    audioProgress: 0,
-    readPosition: "Pas encore commencé",
-    audioPosition: "1 h 05 au total",
+    read: [0, "Pas encore commencé"],
+    audio: [0, "1 h 05 au total"],
     description: "Le journal d'un homme persuadé qu'une présence invisible s'est installée chez lui.",
     addedDaysAgo: 2,
-    cover: require("../assets/covers/horla.jpg"),
+    cover: true,
     tone: "sun",
   },
   {
@@ -90,14 +124,13 @@ const SAMPLES: Book[] = [
     title: "Candide",
     author: "Voltaire",
     category: "Philosophie",
-    collections: ["Classiques"],
+    collections: ["sample-classiques"],
     formats: ["EPUB"],
-    readProgress: 0.9,
-    readPosition: "Chapitre 27 · page 108 sur 120",
+    read: [0.9, "Chapitre 27 · page 108 sur 120"],
     description: "Chassé du plus beau des châteaux, Candide parcourt le monde et met l'optimisme de son maître à l'épreuve.",
     addedDaysAgo: 40,
-    lastOpenedMinutesAgo: 60 * 24 * 3,
-    cover: require("../assets/covers/candide.jpg"),
+    openedMinutesAgo: 60 * 24 * 3,
+    cover: true,
     tone: "sun",
   },
   {
@@ -107,10 +140,9 @@ const SAMPLES: Book[] = [
     category: "Classique",
     collections: [],
     formats: ["MP3"],
-    audioProgress: 0,
-    audioPosition: "57 h au total",
+    audio: [0, "57 h au total"],
     addedDaysAgo: 1,
-    cover: null,
+    cover: false,
     tone: "teal",
   },
   {
@@ -120,39 +152,77 @@ const SAMPLES: Book[] = [
     category: null,
     collections: [],
     formats: ["CBZ"],
-    readProgress: 0.25,
-    readPosition: "Planche 12 sur 48",
+    read: [0.25, "Planche 12 sur 48"],
     addedDaysAgo: 12,
-    lastOpenedMinutesAgo: 60 * 24 * 5,
-    cover: null,
+    openedMinutesAgo: 60 * 24 * 5,
+    cover: false,
     tone: "magenta",
   },
 ];
 
-/** Minutes read (text) and listened (audio) per weekday, Monday first. */
-export const WEEK_MINUTES: { read: number; listened: number }[] = [
-  { read: 35, listened: 20 },
-  { read: 50, listened: 0 },
-  { read: 0, listened: 45 },
-  { read: 70, listened: 15 },
-  { read: 25, listened: 30 },
-  { read: 80, listened: 40 },
-  { read: 40, listened: 25 },
-];
-export const STREAK_DAYS = 6;
+const DAY = 86_400_000;
 
-type State = { books: Book[]; readerTheme: ReaderTheme };
+function sampleData(now: number): LibraryData {
+  const books: BookRecord[] = [];
+  const files: BookFile[] = [];
+  const progress: Progress[] = [];
+  for (const s of SAMPLES) {
+    const id = `sample-${s.id}`;
+    const opened = s.openedMinutesAgo === undefined ? undefined : now - s.openedMinutesAgo * 60_000;
+    books.push({
+      id,
+      title: s.title,
+      author: s.author,
+      category: s.category,
+      description: s.description ?? null,
+      cover: s.cover ? `sample:${s.id}` : null,
+      tone: s.tone,
+      addedAt: now - s.addedDaysAgo * DAY,
+      lastOpenedAt: opened,
+      collectionIds: s.collections,
+      sample: true,
+    });
+    for (const format of s.formats) {
+      files.push({ id: `${id}-${format}`, bookId: id, format, name: `${s.title}.${format.toLowerCase()}`, size: 0, uri: null });
+    }
+    if (s.read) progress.push({ bookId: id, kind: "read", fraction: s.read[0], label: s.read[1], updatedAt: opened ?? now });
+    if (s.audio) progress.push({ bookId: id, kind: "audio", fraction: s.audio[0], label: s.audio[1], updatedAt: opened ?? now });
+  }
+  return { books, files, progress, collections: SAMPLE_COLLECTIONS.map((c) => ({ ...c, createdAt: now })) };
+}
 
-let state: State = { books: SAMPLES, readerTheme: "clair" };
+const isSampleId = (id: string) => id.startsWith("sample-");
+
+let state: State = { ...EMPTY, books: [], ready: false };
 const listeners = new Set<() => void>();
 
-function set(next: Partial<State>) {
-  state = { ...state, ...next };
+function set(next: Partial<Stored>, save = true) {
+  const data = next.data ?? state.data;
+  state = { ...state, ...next, books: next.data ? joinBooks(data) : state.books, ready: true };
   for (const notify of listeners) notify();
+  if (save) {
+    const { data: d, activity, readerTheme, language } = state;
+    const stored: Stored = { data: d, activity, readerTheme, language };
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(stored)).catch(() => {});
+  }
+}
+
+let loading = false;
+/** Reads the saved library once, the first time a screen asks for it. */
+function load() {
+  if (loading) return;
+  loading = true;
+  AsyncStorage.getItem(STORAGE_KEY)
+    .then((raw) => {
+      const saved = raw ? (JSON.parse(raw) as Partial<Stored>) : {};
+      set({ ...EMPTY, ...saved, data: { ...EMPTY.data, ...saved.data } }, false);
+    })
+    .catch(() => set({ ...EMPTY }, false));
 }
 
 function subscribe(notify: () => void) {
   listeners.add(notify);
+  load();
   return () => {
     listeners.delete(notify);
   };
@@ -168,28 +238,72 @@ export function useBook(id: string | undefined): Book | undefined {
   return useLibrary().books.find((b) => b.id === id);
 }
 
-/** Removes a book from the library and returns the way back, for an Undo toast. */
+/** Removes a book with its files and progress, and returns the way back, for an Undo toast. */
 export function removeBook(id: string): () => void {
-  const index = state.books.findIndex((b) => b.id === id);
+  const { data } = state;
+  const index = data.books.findIndex((b) => b.id === id);
   if (index < 0) return () => {};
-  const book = state.books[index];
-  set({ books: state.books.filter((b) => b.id !== id) });
+  const book = data.books[index];
+  const files = data.files.filter((f) => f.bookId === id);
+  const progress = data.progress.filter((p) => p.bookId === id);
+  set({
+    data: {
+      ...data,
+      books: data.books.filter((b) => b.id !== id),
+      files: data.files.filter((f) => f.bookId !== id),
+      progress: data.progress.filter((p) => p.bookId !== id),
+    },
+  });
   return () => {
-    if (state.books.some((b) => b.id === id)) return;
-    const books = [...state.books];
+    const now = state.data;
+    if (now.books.some((b) => b.id === id)) return;
+    const books = [...now.books];
     books.splice(Math.min(index, books.length), 0, book);
-    set({ books });
+    set({ data: { ...now, books, files: [...now.files, ...files], progress: [...now.progress, ...progress] } });
   };
 }
 
-export function clearSamples() {
-  set({ books: [] });
+/** Records that a book was opened, for "Consultés récemment". */
+export function markOpened(id: string) {
+  const { data } = state;
+  if (!data.books.some((b) => b.id === id)) return;
+  set({ data: { ...data, books: data.books.map((b) => (b.id === id ? { ...b, lastOpenedAt: Date.now() } : b)) } });
 }
 
+/** Removes the example books and their collections; the user's own books stay. */
+export function clearSamples() {
+  const { data } = state;
+  set({
+    data: {
+      books: data.books
+        .filter((b) => !b.sample)
+        .map((b) => ({ ...b, collectionIds: b.collectionIds.filter((c) => !isSampleId(c)) })),
+      files: data.files.filter((f) => !isSampleId(f.bookId)),
+      progress: data.progress.filter((p) => !isSampleId(p.bookId)),
+      collections: data.collections.filter((c) => !isSampleId(c.id)),
+    },
+  });
+}
+
+/** Adds the example books next to the user's own; does nothing for the ones already there. */
 export function restoreSamples() {
-  set({ books: SAMPLES });
+  const { data } = state;
+  const samples = sampleData(Date.now());
+  const missing = new Set(samples.books.filter((s) => !data.books.some((b) => b.id === s.id)).map((s) => s.id));
+  set({
+    data: {
+      books: [...data.books, ...samples.books.filter((b) => missing.has(b.id))],
+      files: [...data.files, ...samples.files.filter((f) => missing.has(f.bookId))],
+      progress: [...data.progress, ...samples.progress.filter((p) => missing.has(p.bookId))],
+      collections: [...data.collections, ...samples.collections.filter((c) => !data.collections.some((x) => x.id === c.id))],
+    },
+  });
 }
 
 export function setReaderTheme(readerTheme: ReaderTheme) {
   set({ readerTheme });
+}
+
+export function setLanguage(language: LanguageChoice) {
+  set({ language });
 }

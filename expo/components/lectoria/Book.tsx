@@ -1,6 +1,7 @@
 import { Image } from "expo-image";
 import { View } from "react-native";
 
+import { coverSource } from "@/lib/covers";
 import { type Book, type Format, hasReading, isAudio, type Tone } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
 
@@ -57,14 +58,15 @@ export function BookCover({ book, width, className, lift }: CoverProps) {
   }
   const height = Math.round(width * 1.5);
   const small = width < 90;
+  const source = coverSource(book.cover);
   return (
     <View
       accessibilityLabel={`Couverture de ${book.title}`}
       className={cn("overflow-hidden rounded-control border-2 border-ink", toneBg[book.tone], className)}
       style={{ width, height }}
     >
-      {book.cover ? (
-        <Image source={book.cover} contentFit="cover" transition={200} style={{ flex: 1 }} />
+      {source ? (
+        <Image source={source} contentFit="cover" transition={200} style={{ flex: 1 }} />
       ) : (
         small ? (
           <View className="flex-1 items-center justify-center">
