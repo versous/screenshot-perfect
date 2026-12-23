@@ -28,3 +28,4 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+- The mobile app's backend is the TanStack Start web app at the project root with Lovable Cloud; it has no pages of its own. Why: Cloud needs a web app, and Premium sync and accounts will run through it.
