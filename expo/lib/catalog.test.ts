@@ -106,3 +106,36 @@ describe("statistics", () => {
     expect(week[1].listened).toBe(10);
   });
 });
+
+import { collectionNameFree, kindsOf, rememberSearch, withFinished } from "./catalog";
+
+describe("marking a book", () => {
+  test("finished sets every version to 100 %, unread back to 0, and leaves other books alone", () => {
+    const before = [
+      { bookId: "a", kind: "read" as const, fraction: 0.4, updatedAt: 1 },
+      { bookId: "b", kind: "read" as const, fraction: 0.2, updatedAt: 1 },
+    ];
+    const done = withFinished(before, "a", kindsOf(["EPUB", "M4B"]), true, 5);
+    expect(done.filter((p) => p.bookId === "a").map((p) => [p.kind, p.fraction])).toEqual([["read", 1], ["audio", 1]]);
+    expect(done.find((p) => p.bookId === "b")?.fraction).toBe(0.2);
+    const reset = withFinished(done, "a", kindsOf(["EPUB", "M4B"]), false, 6);
+    expect(reset.filter((p) => p.bookId === "a").every((p) => p.fraction === 0)).toBe(true);
+  });
+});
+
+describe("search history", () => {
+  test("newest first, no repeats, eight at most, blanks ignored", () => {
+    expect(rememberSearch(["verne", "hugo"], " Hugo ")).toEqual(["Hugo", "verne"]);
+    expect(rememberSearch(["a"], "  ")).toEqual(["a"]);
+    expect(rememberSearch(["1", "2", "3", "4", "5", "6", "7", "8"], "9")).toHaveLength(8);
+  });
+});
+
+describe("collections", () => {
+  test("a name already used, whatever its case or accents, is refused", () => {
+    const list = [{ id: "c", name: "À finir", createdAt: 0 }];
+    expect(collectionNameFree(list, "a finir")).toBe(false);
+    expect(collectionNameFree(list, "  ")).toBe(false);
+    expect(collectionNameFree(list, "Voyages")).toBe(true);
+  });
+});

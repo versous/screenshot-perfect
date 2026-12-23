@@ -1,3 +1,5 @@
+import { resolveStored } from "./import/device";
+
 // Covers of the example books, bundled with the app. A book stores `sample:<name>`; imported books store a file or data URI.
 const SAMPLE_COVERS: Record<string, number> = {
   "monte-cristo": require("../assets/covers/monte-cristo.jpg"),
@@ -12,5 +14,5 @@ const SAMPLE_COVERS: Record<string, number> = {
 export function coverSource(cover: string | null): number | { uri: string } | undefined {
   if (!cover) return undefined;
   if (cover.startsWith("sample:")) return SAMPLE_COVERS[cover.slice(7)];
-  return { uri: cover };
+  return { uri: resolveStored(cover) };
 }

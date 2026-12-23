@@ -2,6 +2,7 @@ import { Image } from "expo-image";
 import { View } from "react-native";
 
 import { coverSource } from "@/lib/covers";
+import { useI18n } from "@/lib/i18n";
 import { type Book, type Format, hasReading, isAudio, type Tone } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
 
@@ -40,13 +41,14 @@ export function PremiumTag() {
   );
 }
 
-type CoverProps = { book: Book; width: number; className?: string; /** Draws the hard offset shadow; the box is then 4 pt wider and taller. */ lift?: boolean };
+type CoverProps = { book: Pick<Book, "title" | "author" | "cover" | "tone" | "formats">; width: number; className?: string; /** Draws the hard offset shadow; the box is then 4 pt wider and taller. */ lift?: boolean };
 
 /**
  * A book's cover at 2:3. When the file had no cover, the title is set on a block of the book's colour, so a book
  * with missing metadata still looks like a book.
  */
 export function BookCover({ book, width, className, lift }: CoverProps) {
+  const { t } = useI18n();
   if (lift) {
     const inner = width - 4;
     return (
@@ -61,7 +63,7 @@ export function BookCover({ book, width, className, lift }: CoverProps) {
   const source = coverSource(book.cover);
   return (
     <View
-      accessibilityLabel={`Couverture de ${book.title}`}
+      accessibilityLabel={t("common.coverOf", { title: book.title })}
       className={cn("overflow-hidden rounded-control border-2 border-ink", toneBg[book.tone], className)}
       style={{ width, height }}
     >

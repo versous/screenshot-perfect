@@ -16,6 +16,7 @@ import { LovablePreviewErrorReporter } from "../components/lovable-preview-error
 import { isEmbeddedWeb, LovablePreviewSafeArea } from "../components/lovable-preview-safe-area";
 import { LovablePreviewTextSelection } from "../components/lovable-preview-text-selection";
 import { Launch } from "../components/lectoria/Launch";
+import { Welcome } from "../components/lectoria/Welcome";
 import { LovableSimulatorGuard } from "../components/lovable-simulator-guard";
 import { platformStackOptions } from "../components/native/stackOptions";
 import { OSBridge } from "../components/os/OSBridge";
@@ -105,6 +106,7 @@ export default function RootLayout() {
                     }}
                   />
                 </ExpandHost>
+                <Welcome />
                 <Launch />
                 <ToastHost />
               </ThemeProvider>

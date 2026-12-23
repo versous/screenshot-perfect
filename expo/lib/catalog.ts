@@ -181,3 +181,30 @@ export function sizeLabel(bytes: number): string {
   if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} Mo`;
   return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
 }
+
+/** Progress records after marking a book finished (every version at 100 %) or unread (every version at 0). */
+export function withFinished(progress: readonly Progress[], bookId: string, kinds: readonly ProgressKind[], finished: boolean, now: number): Progress[] {
+  const others = progress.filter((p) => p.bookId !== bookId);
+  return [...others, ...kinds.map((kind) => ({ bookId, kind, fraction: finished ? 1 : 0, updatedAt: now }))];
+}
+
+/** The progress kinds a set of formats can have. */
+export function kindsOf(formats: readonly Format[]): ProgressKind[] {
+  const kinds: ProgressKind[] = [];
+  if (formats.some((f) => !isAudio(f))) kinds.push("read");
+  if (formats.some(isAudio)) kinds.push("audio");
+  return kinds;
+}
+
+/** Search history, newest first, without repeats, eight at most. */
+export function rememberSearch(history: readonly string[], query: string): string[] {
+  const q = query.trim();
+  if (!q) return [...history];
+  return [q, ...history.filter((h) => fold(h) !== fold(q))].slice(0, 8);
+}
+
+/** A collection name is free when no other collection has it, ignoring case and accents. */
+export function collectionNameFree(collections: readonly Collection[], name: string): boolean {
+  const wanted = fold(name);
+  return !!wanted && !collections.some((c) => fold(c.name) === wanted);
+}

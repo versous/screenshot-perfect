@@ -1,7 +1,10 @@
 import { useToast } from "@/components/ui/Toast";
+import { useI18n } from "@/lib/i18n";
+import type { Key } from "@/lib/i18n/translate";
 
-/** For the parts of the prototype designed in a later step: says so instead of doing nothing. */
-export function useSoon(): () => void {
+/** For a part that belongs to a later module: says which, instead of doing nothing. */
+export function useSoon(): (key?: Key) => void {
   const toast = useToast();
-  return () => toast.show({ message: "Cet écran arrive à la prochaine étape.", symbol: "hourglass" });
+  const { t } = useI18n();
+  return (key = "common.soon") => toast.show({ message: t(key), symbol: "hourglass" });
 }

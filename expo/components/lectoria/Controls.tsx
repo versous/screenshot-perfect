@@ -3,6 +3,7 @@ import { Modal, Platform, Pressable, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SFSymbol } from "sf-symbols-typescript";
 
+import { useI18n } from "@/lib/i18n";
 import { READABLE_WIDTH } from "@/lib/layout";
 import { useThemeColors } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -33,10 +34,11 @@ export function Chip({ label, selected, onPress, icon, accessibilityLabel }: Chi
   );
 }
 
-type SearchFieldProps = { value: string; onChangeText: (text: string) => void; placeholder: string };
+type SearchFieldProps = { value: string; onChangeText: (text: string) => void; placeholder: string; onSubmit?: () => void };
 
-export function SearchField({ value, onChangeText, placeholder }: SearchFieldProps) {
+export function SearchField({ value, onChangeText, placeholder, onSubmit }: SearchFieldProps) {
   const c = useThemeColors();
+  const { t } = useI18n();
   return (
     <View className="min-h-[50px] flex-row items-center gap-stack rounded-control border-2 border-ink bg-card pl-item pr-inline">
       <Icon name="magnifyingglass" size={22} />
@@ -47,6 +49,7 @@ export function SearchField({ value, onChangeText, placeholder }: SearchFieldPro
         placeholderTextColor={c.mutedForeground}
         accessibilityLabel={placeholder}
         returnKeyType="search"
+        onSubmitEditing={onSubmit}
         autoCorrect={false}
         className="min-h-[46px] flex-1 font-sans text-[16px] text-foreground"
         // The field's own outline already shows focus; the browser ring would double it in the web preview.
@@ -55,7 +58,7 @@ export function SearchField({ value, onChangeText, placeholder }: SearchFieldPro
       {value ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Effacer la recherche"
+          accessibilityLabel={t("search.clear")}
           onPress={() => onChangeText("")}
           className="h-[44px] w-[44px] items-center justify-center active:opacity-60"
         >
@@ -84,10 +87,11 @@ type ActionSheetProps = { visible: boolean; title: string; subtitle?: string; ac
 /** Menu of actions on one thing, rising from the bottom edge. */
 export function ActionSheet({ visible, title, subtitle, actions, onClose }: ActionSheetProps) {
   const insets = useSafeAreaInsets();
+  const { t } = useI18n();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <View className="flex-1 justify-end">
-        <Pressable accessibilityLabel="Fermer le menu" onPress={onClose} className="absolute inset-0" />
+        <Pressable accessibilityLabel={t("menu.close")} onPress={onClose} className="absolute inset-0" />
         <View
           className="w-full self-center rounded-t-hero border-2 border-b-0 border-ink bg-background px-margin pt-margin"
           style={{ paddingBottom: insets.bottom + 20, maxWidth: READABLE_WIDTH }}
@@ -122,7 +126,7 @@ export function ActionSheet({ visible, title, subtitle, actions, onClose }: Acti
             onPress={onClose}
             className="mt-item min-h-[48px] items-center justify-center rounded-control border-2 border-ink bg-card active:bg-secondary"
           >
-            <T variant="heading">Annuler</T>
+            <T variant="heading">{t("common.cancel")}</T>
           </Pressable>
         </View>
       </View>

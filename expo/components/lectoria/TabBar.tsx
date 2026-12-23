@@ -3,6 +3,7 @@ import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { tick } from "@/lib/haptics";
+import { useI18n } from "@/lib/i18n";
 import { tabs } from "@/lib/tabs";
 import { useToastClearance } from "@/lib/toast-clearance";
 import { cn } from "@/lib/utils";
@@ -13,6 +14,7 @@ import { T } from "./T";
 /** Fixed bottom navigation: four labelled tabs, the current one stamped in sun yellow. */
 export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
+  const { t } = useI18n();
   // 8 pt of padding above the 56 pt tabs: confirmations rise clear of the bar.
   useToastClearance(72);
   return (
@@ -22,14 +24,14 @@ export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
       style={{ paddingBottom: Math.max(insets.bottom, 8) }}
     >
       {state.routes.map((route, index) => {
-        const tab = tabs.find((t) => t.name === route.name);
+        const tab = tabs.find((x) => x.name === route.name);
         if (!tab) return null;
         const focused = state.index === index;
         return (
           <Pressable
             key={route.key}
             accessibilityRole="tab"
-            accessibilityLabel={tab.title}
+            accessibilityLabel={t(tab.title)}
             accessibilityState={{ selected: focused }}
             onPress={() => {
               const event = emitter.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
@@ -55,7 +57,7 @@ export function TabBar({ state, emitter, navigateToTab }: BottomTabBarProps) {
                 focused ? "font-sans-bold" : "font-sans-medium",
               )}
             >
-              {tab.title}
+              {t(tab.title)}
             </T>
           </Pressable>
         );

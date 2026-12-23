@@ -1,14 +1,25 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Crypto from "expo-crypto";
 import { useSyncExternalStore } from "react";
 
 import type { Activity, Book, BookFile, BookRecord, Format, LibraryData, Progress, Tone } from "./catalog";
-import { joinBooks } from "./catalog";
+import { collectionNameFree, joinBooks, kindsOf, rememberSearch, TONES, withFinished } from "./catalog";
 import type { LanguageChoice } from "./i18n/translate";
 
 export type ReaderTheme = "clair" | "sombre" | "sepia";
 
 /** Everything kept on the device. Books, files and progress stay separate records. */
-type Stored = { data: LibraryData; activity: Activity[]; readerTheme: ReaderTheme; language: LanguageChoice };
+export type Layout = "grid" | "list";
+type Stored = {
+  data: LibraryData;
+  activity: Activity[];
+  readerTheme: ReaderTheme;
+  language: LanguageChoice;
+  layout: Layout;
+  /** True once the first-launch presentation has been seen. */
+  welcomed: boolean;
+  searches: string[];
+};
 type State = Stored & {
   /** `data` joined for the screens. */
   books: Book[];
@@ -22,6 +33,9 @@ const EMPTY: Stored = {
   activity: [],
   readerTheme: "clair",
   language: "system",
+  layout: "grid",
+  welcomed: false,
+  searches: [],
 };
 
 // Example books: added only on request, flagged `sample`, never counted in statistics.
@@ -201,8 +215,7 @@ function set(next: Partial<Stored>, save = true) {
   state = { ...state, ...next, books: next.data ? joinBooks(data) : state.books, ready: true };
   for (const notify of listeners) notify();
   if (save) {
-    const { data: d, activity, readerTheme, language } = state;
-    const stored: Stored = { data: d, activity, readerTheme, language };
+    const { books: _books, ready: _ready, ...stored } = state;
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(stored)).catch(() => {});
   }
 }
@@ -306,4 +319,114 @@ export function setReaderTheme(readerTheme: ReaderTheme) {
 
 export function setLanguage(language: LanguageChoice) {
   set({ language });
+}
+
+export function setLayout(layout: Layout) {
+  set({ layout });
+}
+
+export function setWelcomed() {
+  set({ welcomed: true });
+}
+
+export function addSearch(query: string) {
+  set({ searches: rememberSearch(state.searches, query) });
+}
+
+export function clearSearches() {
+  set({ searches: [] });
+}
+
+export const newId = () => Crypto.randomUUID();
+
+export type NewBook = {
+  id: string;
+  title: string;
+  author: string | null;
+  category: string | null;
+  description: string | null;
+  cover: string | null;
+  file: Omit<BookFile, "id" | "bookId">;
+};
+
+/** Adds an imported book with its file. Missing author, category, description or cover never stop it. */
+export function addBook(input: NewBook) {
+  const { data } = state;
+  const now = Date.now();
+  const record: BookRecord = {
+    id: input.id,
+    title: input.title,
+    author: input.author,
+    category: input.category,
+    description: input.description,
+    cover: input.cover,
+    tone: TONES[data.books.length % TONES.length],
+    addedAt: now,
+    collectionIds: [],
+  };
+  set({ data: { ...data, books: [...data.books, record], files: [...data.files, { ...input.file, id: newId(), bookId: input.id }] } });
+}
+
+export type BookEdit = Pick<BookRecord, "title" | "author" | "category" | "description">;
+
+export function updateBook(id: string, edit: BookEdit) {
+  const { data } = state;
+  set({ data: { ...data, books: data.books.map((b) => (b.id === id ? { ...b, ...edit } : b)) } });
+}
+
+/** Marks every version of a book finished, or puts its progress back to zero. */
+export function setFinished(id: string, finished: boolean) {
+  const { data } = state;
+  const formats = data.files.filter((f) => f.bookId === id).map((f) => f.format);
+  set({ data: { ...data, progress: withFinished(data.progress, id, kindsOf(formats), finished, Date.now()) } });
+}
+
+/** Creates a collection; returns its id, or null when the name is empty or already used. */
+export function createCollection(name: string): string | null {
+  const { data } = state;
+  if (!collectionNameFree(data.collections, name)) return null;
+  const id = newId();
+  set({ data: { ...data, collections: [...data.collections, { id, name: name.trim(), createdAt: Date.now() }] } });
+  return id;
+}
+
+/** Deletes a collection, never its books, and returns the way back, for an Undo toast. */
+export function deleteCollection(id: string): () => void {
+  const before = state.data;
+  const members = before.books.filter((b) => b.collectionIds.includes(id)).map((b) => b.id);
+  const collection = before.collections.find((c) => c.id === id);
+  if (!collection) return () => {};
+  set({
+    data: {
+      ...before,
+      collections: before.collections.filter((c) => c.id !== id),
+      books: before.books.map((b) => ({ ...b, collectionIds: b.collectionIds.filter((c) => c !== id) })),
+    },
+  });
+  return () => {
+    const now = state.data;
+    if (now.collections.some((c) => c.id === id)) return;
+    set({
+      data: {
+        ...now,
+        collections: [...now.collections, collection],
+        books: now.books.map((b) => (members.includes(b.id) ? { ...b, collectionIds: [...b.collectionIds, id] } : b)),
+      },
+    });
+  };
+}
+
+/** Puts a book in a collection, or takes it out when it is already there. */
+export function toggleCollection(bookId: string, collectionId: string) {
+  const { data } = state;
+  set({
+    data: {
+      ...data,
+      books: data.books.map((b) =>
+        b.id !== bookId
+          ? b
+          : { ...b, collectionIds: b.collectionIds.includes(collectionId) ? b.collectionIds.filter((c) => c !== collectionId) : [...b.collectionIds, collectionId] },
+      ),
+    },
+  });
 }
