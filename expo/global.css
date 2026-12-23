@@ -5,38 +5,53 @@
 /* RGB channels so tailwind.config.ts can add alpha; lib/theme.ts mirrors them as hex. iOS system colors, with the
    accents from Apple's increased-contrast set and a darker light muted text so every pairing clears 4.5:1. */
 @layer base {
+  /* Lectoria: paper beige ground, black ink outlines, four print accents. lib/theme.ts mirrors these as hex. */
   :root {
-    --background: 242 242 247;
-    --foreground: 0 0 0;
+    --background: 245 235 216;
+    --foreground: 23 23 23;
     --card: 255 255 255;
-    --card-foreground: 0 0 0;
-    --primary: 0 64 221;
-    --primary-foreground: 255 255 255;
-    --secondary: 229 229 234;
-    --secondary-foreground: 0 0 0;
-    --muted: 229 229 234;
-    --muted-foreground: 92 92 97;
-    --destructive: 215 0 21;
+    --card-foreground: 23 23 23;
+    --primary: 255 218 54;
+    --primary-foreground: 23 23 23;
+    --secondary: 235 222 196;
+    --secondary-foreground: 23 23 23;
+    --muted: 235 222 196;
+    --muted-foreground: 92 84 70;
+    --destructive: 196 30 30;
     --destructive-foreground: 255 255 255;
-    --border: 231 231 232;
-    --input: 229 229 234;
+    --border: 23 23 23;
+    --input: 255 255 255;
+    --ink: 23 23 23;
+    --sun: 255 218 54;
+    --tangerine: 255 116 56;
+    --teal: 20 184 176;
+    --magenta: 236 54 216;
+    --on-accent: 23 23 23;
+    --track: 255 255 255;
   }
 
   .dark:root {
-    --background: 0 0 0;
-    --foreground: 255 255 255;
-    --card: 28 28 30;
-    --card-foreground: 255 255 255;
-    --primary: 64 156 255;
-    --primary-foreground: 0 0 0;
-    --secondary: 44 44 46;
-    --secondary-foreground: 255 255 255;
-    --muted: 44 44 46;
-    --muted-foreground: 152 152 157;
-    --destructive: 255 69 58;
-    --destructive-foreground: 0 0 0;
-    --border: 56 56 58;
-    --input: 44 44 46;
+    --background: 28 26 23;
+    --foreground: 245 235 216;
+    --card: 42 39 34;
+    --card-foreground: 245 235 216;
+    --primary: 255 218 54;
+    --primary-foreground: 23 23 23;
+    --secondary: 58 53 46;
+    --secondary-foreground: 245 235 216;
+    --muted: 58 53 46;
+    --muted-foreground: 190 179 158;
+    --destructive: 255 120 110;
+    --destructive-foreground: 23 23 23;
+    --border: 245 235 216;
+    --input: 42 39 34;
+    --ink: 245 235 216;
+    --sun: 255 218 54;
+    --tangerine: 255 116 56;
+    --teal: 20 184 176;
+    --magenta: 236 54 216;
+    --on-accent: 23 23 23;
+    --track: 255 255 255;
   }
 }
 

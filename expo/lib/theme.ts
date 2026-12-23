@@ -13,41 +13,55 @@ export const hairline = StyleSheet.hairlineWidth;
 // Hex mirror of the RGB channels in global.css — change a token in both places.
 export const palette = {
   light: {
-    background: "#f2f2f7",
-    foreground: "#000000",
+    background: "#f5ebd8",
+    foreground: "#171717",
     card: "#ffffff",
-    cardForeground: "#000000",
-    primary: "#0040dd",
-    primaryForeground: "#ffffff",
-    secondary: "#e5e5ea",
-    secondaryForeground: "#000000",
-    muted: "#e5e5ea",
-    mutedForeground: "#5c5c61",
-    destructive: "#d70015",
+    cardForeground: "#171717",
+    primary: "#ffda36",
+    primaryForeground: "#171717",
+    secondary: "#ebdec4",
+    secondaryForeground: "#171717",
+    muted: "#ebdec4",
+    mutedForeground: "#5c5446",
+    destructive: "#c41e1e",
     destructiveForeground: "#ffffff",
-    border: "#e7e7e8",
-    input: "#e5e5ea",
+    border: "#171717",
+    input: "#ffffff",
+    ink: "#171717",
+    sun: "#ffda36",
+    tangerine: "#ff7438",
+    teal: "#14b8b0",
+    magenta: "#ec36d8",
+    onAccent: "#171717",
+    track: "#ffffff",
   },
   dark: {
-    background: "#000000",
-    foreground: "#ffffff",
-    card: "#1c1c1e",
-    cardForeground: "#ffffff",
-    primary: "#409cff",
-    primaryForeground: "#000000",
-    secondary: "#2c2c2e",
-    secondaryForeground: "#ffffff",
-    muted: "#2c2c2e",
-    mutedForeground: "#98989d",
-    destructive: "#ff453a",
-    destructiveForeground: "#000000",
-    border: "#38383a",
-    input: "#2c2c2e",
+    background: "#1c1a17",
+    foreground: "#f5ebd8",
+    card: "#2a2722",
+    cardForeground: "#f5ebd8",
+    primary: "#ffda36",
+    primaryForeground: "#171717",
+    secondary: "#3a352e",
+    secondaryForeground: "#f5ebd8",
+    muted: "#3a352e",
+    mutedForeground: "#beb39e",
+    destructive: "#ff786e",
+    destructiveForeground: "#171717",
+    border: "#f5ebd8",
+    input: "#2a2722",
+    ink: "#f5ebd8",
+    sun: "#ffda36",
+    tangerine: "#ff7438",
+    teal: "#14b8b0",
+    magenta: "#ec36d8",
+    onAccent: "#171717",
+    track: "#ffffff",
   },
 } as const;
 
 export type ColorScheme = keyof typeof palette;
-export type ThemeColors = (typeof palette)[ColorScheme];
+export type ThemeColors = { [K in keyof (typeof palette)["light"]]: string };
 
 // NativeWind's store is what `dark:` utilities read, so hook colors and utilities cannot disagree.
 export function useAppColorScheme(): ColorScheme {
@@ -88,3 +102,10 @@ export const navigationThemes: Record<ColorScheme, Theme> = {
   light: navigationTheme("light", DefaultTheme),
   dark: navigationTheme("dark", DarkTheme),
 };
+
+/** Paper and ink of the three reader themes; fixed, whatever the phone's appearance. */
+export const readerThemes = {
+  clair: { label: "Clair", paper: "#ffffff", ink: "#171717" },
+  sepia: { label: "Sépia", paper: "#f1e3c6", ink: "#4a3b25" },
+  sombre: { label: "Sombre", paper: "#171717", ink: "#f5ebd8" },
+} as const;

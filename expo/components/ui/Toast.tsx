@@ -314,7 +314,7 @@ function ToastView({ item, superseded, leaving, bottomOffset, onGone }: ToastVie
           }
           onAccessibilityAction={(e) => (e.nativeEvent.actionName === "escape" ? scheduleOnUI(leave, 0) : act())}
         >
-          <GlassSurface style={styles.capsule}>
+          <GlassSurface style={[styles.capsule, { borderWidth: 2, borderColor: c.border, backgroundColor: c.card }]}>
             <View style={styles.row}>
               {countdown ? (
                 <View style={styles.ring}>
@@ -332,7 +332,7 @@ function ToastView({ item, superseded, leaving, bottomOffset, onGone }: ToastVie
                       cx={RING.size / 2}
                       cy={RING.size / 2}
                       r={RING.r}
-                      stroke={c.primary}
+                      stroke={c.foreground}
                       strokeWidth={RING.stroke}
                       strokeLinecap="round"
                       strokeDasharray={`${CIRCUMFERENCE} ${CIRCUMFERENCE}`}
@@ -351,8 +351,8 @@ function ToastView({ item, superseded, leaving, bottomOffset, onGone }: ToastVie
                 {item.message}
               </Text>
               {item.action ? (
-                <Pressable onPress={act} hitSlop={8} style={styles.action}>
-                  <Text style={[styles.actionLabel, { color: c.primary }]}>{item.action.label}</Text>
+                <Pressable accessibilityRole="button" onPress={act} hitSlop={8} style={styles.action}>
+                  <Text style={[styles.actionLabel, { color: c.foreground }]}>{item.action.label}</Text>
                 </Pressable>
               ) : null}
             </View>
