@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 import type { Activity, Book, BookFile, BookRecord, Format, LibraryData, Progress, Tone } from "./catalog";
 import { collectionNameFree, joinBooks, kindsOf, rememberSearch, TONES, withFinished } from "./catalog";
 import type { LanguageChoice } from "./i18n/translate";
+import { looksLikeLibrary, recover } from "./library-storage";
 
 export type ReaderTheme = "clair" | "sombre" | "sepia";
 
@@ -25,9 +26,13 @@ type State = Stored & {
   books: Book[];
   /** False until the saved library has been read from the device. */
   ready: boolean;
+  /** True when a saved library exists but could not be read: nothing is shown as empty and nothing is saved over it. */
+  loadError: boolean;
 };
 
 const STORAGE_KEY = "lectoria.library.v1";
+/** The last library that was read back well, kept in case the saved one gets damaged. */
+const BACKUP_KEY = "lectoria.library.v1.backup";
 const EMPTY: Stored = {
   data: { books: [], files: [], progress: [], collections: [] },
   activity: [],
@@ -207,17 +212,27 @@ function sampleData(now: number): LibraryData {
 
 const isSampleId = (id: string) => id.startsWith("sample-");
 
-let state: State = { ...EMPTY, books: [], ready: false };
+let state: State = { ...EMPTY, books: [], ready: false, loadError: false };
 const listeners = new Set<() => void>();
+/** True once the saved library has been read: before that, and after a failed read, nothing is written. */
+let loaded = false;
 
-function set(next: Partial<Stored>, save = true) {
+const emit = () => {
+  for (const notify of listeners) notify();
+};
+
+/** Applies a change and saves it. Resolves to false when the change could not be saved on the device. */
+function set(next: Partial<Stored>, save = true): Promise<boolean> {
   const data = next.data ?? state.data;
   state = { ...state, ...next, books: next.data ? joinBooks(data) : state.books, ready: true };
-  for (const notify of listeners) notify();
-  if (save) {
-    const { books: _books, ready: _ready, ...stored } = state;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(stored)).catch(() => {});
-  }
+  emit();
+  if (!save) return Promise.resolve(true);
+  if (!loaded) return Promise.resolve(false);
+  const { books: _books, ready: _ready, loadError: _loadError, ...stored } = state;
+  return AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(stored)).then(
+    () => true,
+    () => false,
+  );
 }
 
 let loading = false;
@@ -225,12 +240,30 @@ let loading = false;
 function load() {
   if (loading) return;
   loading = true;
-  AsyncStorage.getItem(STORAGE_KEY)
-    .then((raw) => {
-      const saved = raw ? (JSON.parse(raw) as Partial<Stored>) : {};
-      set({ ...EMPTY, ...saved, data: { ...EMPTY.data, ...saved.data } }, false);
+  const failed = () => {
+    state = { ...state, ready: true, loadError: true };
+    emit();
+  };
+  Promise.all([AsyncStorage.getItem(STORAGE_KEY), AsyncStorage.getItem(BACKUP_KEY)])
+    .then(([raw, backup]) => {
+      const found = recover(raw, backup, looksLikeLibrary);
+      if (found.status === "failed") return failed();
+      loaded = true;
+      const saved = found.status === "ok" ? (found.value as Partial<Stored>) : {};
+      const restored = found.status === "ok" && found.from === "backup";
+      state = { ...state, loadError: false };
+      void set({ ...EMPTY, ...saved, data: { ...EMPTY.data, ...saved.data } }, restored);
+      if (found.status === "ok" && found.from === "main" && raw) AsyncStorage.setItem(BACKUP_KEY, raw).catch(() => {});
     })
-    .catch(() => set({ ...EMPTY }, false));
+    .catch(failed);
+}
+
+/** Tries to read the saved library again after a failed read. */
+export function retryLoad() {
+  loading = false;
+  state = { ...state, ready: false, loadError: false };
+  emit();
+  load();
 }
 
 function subscribe(notify: () => void) {
@@ -349,10 +382,12 @@ export type NewBook = {
   file: Omit<BookFile, "id" | "bookId">;
 };
 
-/** Adds an imported book with its file. Missing author, category, description or cover never stop it. */
-export function addBook(input: NewBook) {
-  const { data } = state;
-  const now = Date.now();
+/**
+ * Adds an imported book with its file. Missing author, category, description or cover never stop it.
+ * Resolves to false, with the book taken back out, when the library could not be saved on the device.
+ */
+export async function addBook(input: NewBook): Promise<boolean> {
+  const before = state.data;
   const record: BookRecord = {
     id: input.id,
     title: input.title,
@@ -360,11 +395,16 @@ export function addBook(input: NewBook) {
     category: input.category,
     description: input.description,
     cover: input.cover,
-    tone: TONES[data.books.length % TONES.length],
-    addedAt: now,
+    tone: TONES[before.books.length % TONES.length],
+    addedAt: Date.now(),
     collectionIds: [],
   };
-  set({ data: { ...data, books: [...data.books, record], files: [...data.files, { ...input.file, id: newId(), bookId: input.id }] } });
+  const saved = await set({ data: { ...before, books: [...before.books, record], files: [...before.files, { ...input.file, id: newId(), bookId: input.id }] } });
+  if (!saved) {
+    const { books, files } = state.data;
+    void set({ data: { ...state.data, books: books.filter((b) => b.id !== input.id), files: files.filter((f) => f.bookId !== input.id) } }, false);
+  }
+  return saved;
 }
 
 export type BookEdit = Pick<BookRecord, "title" | "author" | "category" | "description">;
