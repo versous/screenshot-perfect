@@ -30,9 +30,12 @@ export type BookFile = {
   id: string;
   bookId: string;
   format: Format;
+  /** Original file name, retained for duplicate checks and display. */
   name: string;
   size: number;
-  /** Where the file is kept on the device; null when this device could not keep it. */
+  importedAt: number;
+  availability: "available" | "missing" | "example";
+  /** Stable path in the platform's persistent store, or null for old/unavailable examples. */
   uri: string | null;
 };
 
@@ -79,7 +82,7 @@ export function joinBooks(data: LibraryData): Book[] {
 
 export type FormatFilter = "all" | "EPUB" | "PDF" | "CBZ" | "audio";
 export type StatusFilter = "all" | "current" | "finished";
-export type SortKey = "added" | "title" | "author";
+export type SortKey = "added" | "title" | "author" | "opened" | "progress";
 export type SearchScope = "all" | "title" | "author" | "category" | "collection";
 
 export const isAudio = (f: Format) => AUDIO_FORMATS.includes(f);
@@ -117,10 +120,14 @@ export function filterByStatus<B extends Progressed>(books: readonly B[], status
   return [...books];
 }
 
-export function sortBooks<B extends Pick<Book, "title" | "author" | "addedAt">>(books: readonly B[], key: SortKey): B[] {
+export function sortBooks<
+  B extends Pick<Book, "title" | "author" | "addedAt" | "lastOpenedAt" | "readProgress" | "audioProgress">,
+>(books: readonly B[], key: SortKey): B[] {
   const list = [...books];
   if (key === "added") return list.sort((a, b) => b.addedAt - a.addedAt);
   if (key === "title") return list.sort((a, b) => fold(a.title).localeCompare(fold(b.title), "fr"));
+  if (key === "opened") return list.sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0));
+  if (key === "progress") return list.sort((a, b) => mainProgress(b) - mainProgress(a));
   // Books without an author go last instead of being hidden.
   return list.sort((a, b) => {
     if (!a.author) return b.author ? 1 : 0;
@@ -188,6 +195,22 @@ export function withFinished(progress: readonly Progress[], bookId: string, kind
   return [...others, ...kinds.map((kind) => ({ bookId, kind, fraction: finished ? 1 : 0, updatedAt: now }))];
 }
 
+/** Saves an EPUB position while preserving all audio progress and only replacing the read record. */
+export function withReadProgress(progress: readonly Progress[], bookId: string, fraction: number, cfi: string | undefined, now: number): Progress[] {
+  const safeFraction = Math.max(0, Math.min(1, fraction));
+  const others = progress.filter((p) => !(p.bookId === bookId && p.kind === "read"));
+  return [
+    ...others,
+    {
+      bookId,
+      kind: "read",
+      fraction: safeFraction,
+      ...(cfi ? { label: cfi } : {}),
+      updatedAt: now,
+    },
+  ];
+}
+
 /** The progress kinds a set of formats can have. */
 export function kindsOf(formats: readonly Format[]): ProgressKind[] {
   const kinds: ProgressKind[] = [];
@@ -207,4 +230,12 @@ export function rememberSearch(history: readonly string[], query: string): strin
 export function collectionNameFree(collections: readonly Collection[], name: string): boolean {
   const wanted = fold(name);
   return !!wanted && !collections.some((c) => fold(c.name) === wanted);
+}
+
+/** Renames a collection without changing its identity or creation date. */
+export function withRenamedCollection(collections: readonly Collection[], id: string, name: string): Collection[] | null {
+  const trimmed = name.trim();
+  if (!collections.some((collection) => collection.id === id)) return null;
+  if (!collectionNameFree(collections.filter((collection) => collection.id !== id), trimmed)) return null;
+  return collections.map((collection) => (collection.id === id ? { ...collection, name: trimmed } : collection));
 }

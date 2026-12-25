@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { strToU8, zipSync } from "fflate";
 
 import { readCbz, readEpub } from "./archive";
+import { copyStream } from "./copy-stream";
+import { inspectMetadata, validateFileHeader } from "./inspect";
 import { checkFile, findDuplicate, formatOf, guessFromName, MAX_FILE_SIZE, suggestCategory } from "./rules";
 
 describe("supported formats", () => {
@@ -24,7 +26,16 @@ describe("supported formats", () => {
 });
 
 describe("duplicates", () => {
-  const files = [{ id: "f", bookId: "b", format: "EPUB" as const, name: "Candide.epub", size: 1200, uri: null }];
+  const files = [{
+    id: "f",
+    bookId: "b",
+    format: "EPUB" as const,
+    name: "Candide.epub",
+    size: 1200,
+    importedAt: 0,
+    availability: "available" as const,
+    uri: null,
+  }];
   test("the same name and size is a duplicate", () => {
     expect(findDuplicate(files, "candide.EPUB", 1200)?.bookId).toBe("b");
   });
@@ -81,5 +92,70 @@ describe("reading a CBZ", () => {
   });
   test("an archive without images is invalid", () => {
     expect(() => readCbz(zipSync({ "info.txt": strToU8("x") }))).toThrow();
+  });
+});
+
+describe("file content checks", () => {
+  test("accepts recognizable headers for PDF and audio, rejects a mismatched file", () => {
+    expect(() => validateFileHeader("PDF", new TextEncoder().encode("%PDF-1.7"))).not.toThrow();
+    expect(() => validateFileHeader("MP3", new TextEncoder().encode("ID3"))).not.toThrow();
+    expect(() => validateFileHeader("M4B", new TextEncoder().encode("\u0000\u0000\u0000\u0018ftypM4B "))).not.toThrow();
+    expect(() => validateFileHeader("WAV", new TextEncoder().encode("RIFF\u0000\u0000\u0000\u0000WAVE"))).not.toThrow();
+    expect(() => validateFileHeader("AAC", new Uint8Array([0xff, 0xf1]))).not.toThrow();
+    expect(() => validateFileHeader("PDF", new TextEncoder().encode("not a PDF"))).toThrow();
+  });
+
+  test("metadata uses EPUB fields and CBZ cover, while unknown fields use the original file name", () => {
+    const epub = zipSync({
+      "META-INF/container.xml": strToU8('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
+      "book.opf": strToU8('<package><metadata xmlns:dc="x"><dc:title>La Mer</dc:title><dc:creator>Camus</dc:creator></metadata></package>'),
+    });
+    expect(inspectMetadata("Camus - La_Mer.epub", "EPUB", epub)).toMatchObject({
+      title: "La Mer",
+      author: "Camus",
+    });
+    expect(inspectMetadata("Le_Horla.cbz", "CBZ").title).toBe("Le Horla");
+  });
+});
+
+describe("persistent file copy", () => {
+  test("copies streams in chunks and reports progress without buffering the whole file", async () => {
+    const written: number[] = [];
+    const progress: number[] = [];
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2]));
+        controller.enqueue(new Uint8Array([3]));
+        controller.close();
+      },
+    });
+    const destination = new WritableStream<Uint8Array>({
+      write(chunk) {
+        written.push(...chunk);
+      },
+    });
+
+    await copyStream(source, destination, 3, undefined, ({ copied }) => progress.push(copied));
+
+    expect(written).toEqual([1, 2, 3]);
+    expect(progress).toEqual([0, 2, 3]);
+  });
+
+  test("cancels a copy and rejects instead of committing a partial stream", async () => {
+    const controller = new AbortController();
+    const source = new ReadableStream<Uint8Array>({
+      start(stream) {
+        stream.enqueue(new Uint8Array([1, 2]));
+        stream.enqueue(new Uint8Array([3]));
+        stream.close();
+      },
+    });
+    const destination = new WritableStream<Uint8Array>();
+
+    await expect(
+      copyStream(source, destination, 3, controller.signal, ({ copied }) => {
+        if (copied > 0) controller.abort();
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
   });
 });

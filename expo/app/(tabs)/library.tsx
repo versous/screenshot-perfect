@@ -6,15 +6,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Block } from "@/components/lectoria/Block";
 import { BookCover, FormatBadges } from "@/components/lectoria/Book";
+import { BookRow } from "@/components/lectoria/BookRow";
 import { IconButton, NBButton } from "@/components/lectoria/Button";
 import { ActionSheet, Chip, SearchField } from "@/components/lectoria/Controls";
+import { CustomModal } from "@/components/lectoria/CustomModal";
 import { Icon } from "@/components/lectoria/Icon";
 import { T } from "@/components/lectoria/T";
 import { useToast } from "@/components/ui/Toast";
-import { type Book, countBy, filterByFormat, type FormatFilter, isPaired, searchBooks, sortBooks, type SortKey } from "@/lib/catalog";
+import { type Book, countBy, filterByFormat, filterByStatus, type FormatFilter, type StatusFilter, isPaired, searchBooks, sortBooks, type SortKey } from "@/lib/catalog";
 import { useColumns } from "@/lib/layout";
 import { removeBook, restoreSamples, useLibrary } from "@/lib/library";
-import { useSoon } from "@/lib/soon";
 
 type View3 = "books" | "collections" | "categories";
 type Group = { kind: "collection" | "category"; name: string };
@@ -30,6 +31,8 @@ const SORTS: { key: SortKey; label: string }[] = [
   { key: "added", label: "date d'ajout" },
   { key: "title", label: "titre" },
   { key: "author", label: "auteur" },
+  { key: "opened", label: "dernière lecture" },
+  { key: "progress", label: "progression" },
 ];
 const UNSORTED = "Sans catégorie";
 
@@ -37,28 +40,32 @@ export default function LibraryScreen() {
   const insets = useSafeAreaInsets();
   const { books } = useLibrary();
   const toast = useToast();
-  const soon = useSoon();
   const { columns, width } = useColumns(150, 16);
   const [view, setView] = useState<View3>("books");
   const [query, setQuery] = useState("");
   const [format, setFormat] = useState<FormatFilter>("all");
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [display, setDisplay] = useState<"grid" | "list">("grid");
   const [sort, setSort] = useState<SortKey>("added");
   const [group, setGroup] = useState<Group | null>(null);
   const [menu, setMenu] = useState<Book | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<Book | null>(null);
 
   const shown = useMemo(() => {
     let list = filterByFormat(books, format);
+    list = filterByStatus(list, status);
     if (group?.kind === "collection") list = list.filter((b) => b.collections.includes(group.name));
     if (group?.kind === "category") list = list.filter((b) => (b.category ?? UNSORTED) === group.name);
     if (query.trim()) list = searchBooks(list, query);
     return sortBooks(list, sort);
-  }, [books, format, group, query, sort]);
+  }, [books, format, status, group, query, sort]);
 
   const collections = useMemo(() => countBy(books, (b) => b.collections), [books]);
   const categories = useMemo(() => countBy(books, (b) => [b.category ?? UNSORTED]), [books]);
-  const filtered = format !== "all" || !!group || !!query.trim();
+  const filtered = format !== "all" || status !== "all" || !!group || !!query.trim();
   const clearFilters = () => {
     setFormat("all");
+    setStatus("all");
     setGroup(null);
     setQuery("");
   };
@@ -71,7 +78,7 @@ export default function LibraryScreen() {
         <T variant="display" accessibilityRole="header" className="flex-1" numberOfLines={1}>
           Bibliothèque
         </T>
-        <IconButton icon="plus" label="Importer un livre" tone="tangerine" onPress={soon} />
+        <IconButton icon="plus" label="Importer un livre" tone="tangerine" onPress={() => router.push("/import")} />
       </View>
       {books.length > 0 ? (
         <>
@@ -98,6 +105,26 @@ export default function LibraryScreen() {
                     selected={format === f.key}
                     accessibilityLabel={`Format : ${f.label}`}
                     onPress={() => setFormat(f.key)}
+                  />
+                ))}
+              </ScrollView>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                style={{ marginHorizontal: -20 }}
+                contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
+              >
+                {([
+                  ["all", "Tous les états"],
+                  ["current", "En cours"],
+                  ["finished", "Terminés"],
+                ] as const).map(([key, label]) => (
+                  <Chip
+                    key={key}
+                    label={label}
+                    selected={status === key}
+                    onPress={() => setStatus(key)}
                   />
                 ))}
               </ScrollView>
@@ -129,6 +156,20 @@ export default function LibraryScreen() {
                   <Icon name="arrow.up.arrow.down" size={18} />
                   <T variant="strong">Tri : {SORTS.find((s) => s.key === sort)?.label}</T>
                 </Pressable>
+                <View className="flex-row">
+                  <IconButton
+                    icon="square.grid.2x2"
+                    label="Afficher en grille"
+                    tone={display === "grid" ? "sun" : "card"}
+                    onPress={() => setDisplay("grid")}
+                  />
+                  <IconButton
+                    icon="list.bullet"
+                    label="Afficher en liste"
+                    tone={display === "list" ? "sun" : "card"}
+                    onPress={() => setDisplay("list")}
+                  />
+                </View>
               </View>
             </>
           ) : (
@@ -184,7 +225,7 @@ export default function LibraryScreen() {
         <T variant="body" className="text-center text-muted-foreground">
           Vos EPUB, PDF, CBZ et livres audio apparaîtront ici.
         </T>
-        <NBButton label="Importer un livre" icon="plus" tone="tangerine" onPress={soon} outerClassName="mt-item self-stretch" />
+        <NBButton label="Importer un livre" icon="plus" tone="tangerine" onPress={() => router.push("/import")} outerClassName="mt-item self-stretch" />
         <NBButton label="Remettre les livres d'exemple" tone="card" onPress={restoreSamples} outerClassName="self-stretch" />
       </View>
     ) : view === "books" ? (
@@ -202,18 +243,37 @@ export default function LibraryScreen() {
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       <FlatList
-        key={columns}
+        key={`${display}-${columns}`}
         className="flex-1 bg-background"
         data={view === "books" ? shown : []}
         keyExtractor={(b) => b.id}
-        numColumns={columns}
+        numColumns={display === "grid" ? columns : 1}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
-        columnWrapperStyle={columns > 1 ? { gap: 16 } : undefined}
+        columnWrapperStyle={display === "grid" && columns > 1 ? { gap: 16 } : undefined}
         contentContainerStyle={{ paddingTop: insets.top + 12, paddingHorizontal: 20, paddingBottom: 32, rowGap: 20 }}
         renderItem={({ item }) => (
+          display === "list" ? (
+          <View className="flex-row items-center">
+            <View className="flex-1">
+              <BookRow
+                book={item}
+                trailing={
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Actions pour ${item.title}`}
+                    onPress={() => setMenu(item)}
+                    className="h-[44px] w-[44px] items-center justify-center rounded-full active:bg-secondary"
+                  >
+                    <Icon name="ellipsis" size={22} />
+                  </Pressable>
+                }
+              />
+            </View>
+          </View>
+          ) : (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${item.title}, ${item.author ?? "auteur inconnu"}`}
@@ -242,6 +302,7 @@ export default function LibraryScreen() {
             </View>
             <FormatBadges formats={item.formats} />
           </Pressable>
+          )
         )}
       />
       <ActionSheet
@@ -257,25 +318,42 @@ export default function LibraryScreen() {
                   icon: "book",
                   onPress: () => router.push({ pathname: "/book/[id]", params: { id: menu.id } }),
                 },
-                { label: "Ajouter à une collection", icon: "folder", onPress: soon },
+                { label: "Ajouter à une collection", icon: "folder", onPress: () => router.push("/collections") },
                 {
                   label: isPaired(menu) ? "Gérer la version associée" : "Associer une autre version",
                   icon: "link",
-                  onPress: soon,
+                  onPress: () => router.push("/import"),
                 },
                 {
                   label: "Retirer de la bibliothèque",
                   icon: "trash",
                   destructive: true,
                   onPress: () => {
-                    const undo = removeBook(menu.id);
-                    toast.show({ message: "Livre retiré", action: { label: "Annuler", onPress: undo } });
+                    setRemoveTarget(menu);
                   },
                 },
               ]
             : []
         }
       />
+      <CustomModal visible={!!removeTarget} title="Retirer ce livre ?" onClose={() => setRemoveTarget(null)}>
+        <T variant="body" className="pb-item">
+          Le livre sera retiré de la bibliothèque. Son fichier restera conservé sur cet appareil.
+        </T>
+        <View className="gap-stack">
+          <NBButton
+            label="Retirer le livre"
+            tone="tangerine"
+            onPress={() => {
+              if (!removeTarget) return;
+              const undo = removeBook(removeTarget.id);
+              toast.show({ message: "Livre retiré", action: { label: "Annuler", onPress: undo } });
+              setRemoveTarget(null);
+            }}
+          />
+          <NBButton label="Annuler" tone="card" onPress={() => setRemoveTarget(null)} />
+        </View>
+      </CustomModal>
     </KeyboardAvoidingView>
   );
 }

@@ -1,0 +1,224 @@
+import { describe, expect, test } from "bun:test";
+
+import {
+  createLibraryStorage,
+  EMPTY_LIBRARY,
+  LIBRARY_STORAGE_KEYS,
+  type KeyValueStorage,
+  type StoredLibrary,
+} from "./library-storage";
+
+class MemoryStorage implements KeyValueStorage {
+  values = new Map<string, string>();
+  failSetKey: string | null = null;
+
+  async getItem(key: string) {
+    return this.values.get(key) ?? null;
+  }
+
+  async setItem(key: string, value: string) {
+    if (key === this.failSetKey) throw new Error("storage write failed");
+    this.values.set(key, value);
+  }
+
+  async removeItem(key: string) {
+    this.values.delete(key);
+  }
+}
+
+const oldBook = {
+  id: "book-1",
+  title: "Candide",
+  author: "Voltaire",
+  category: null,
+  description: null,
+  cover: null,
+  tone: "sun" as const,
+  addedAt: 123,
+  collectionIds: [],
+};
+const oldState = {
+  ...EMPTY_LIBRARY,
+  data: {
+    ...EMPTY_LIBRARY.data,
+    books: [oldBook],
+    files: [{ id: "file-1", bookId: "book-1", format: "EPUB" as const, name: "Candide.epub", size: 12, uri: "doc:books/old.epub" }],
+  },
+};
+
+function withBook(state: StoredLibrary, id: string): StoredLibrary {
+  return {
+    ...state,
+    data: {
+      ...state.data,
+      books: [...state.data.books, { ...oldBook, id, title: id }],
+    },
+  };
+}
+
+describe("versioned local library storage", () => {
+  test("migrates the v1 library and retains its exact pre-migration backup", async () => {
+    const storage = new MemoryStorage();
+    const legacy = JSON.stringify(oldState);
+    storage.values.set(LIBRARY_STORAGE_KEYS.legacy, legacy);
+
+    const result = await createLibraryStorage(storage).load();
+
+    expect(result.data.books[0].title).toBe("Candide");
+    expect(result.data.files[0]).toMatchObject({
+      importedAt: 123,
+      availability: "available",
+      uri: "doc:books/old.epub",
+    });
+    expect(result.readerFontSize).toBe(112);
+    expect(storage.values.get(LIBRARY_STORAGE_KEYS.backup)).toBe(legacy);
+    expect(JSON.parse(storage.values.get(LIBRARY_STORAGE_KEYS.current) ?? "{}").schemaVersion).toBe(2);
+  });
+
+  test("persists the reader font size and theme across a fresh storage instance", async () => {
+    const storage = new MemoryStorage();
+    const persistence = createLibraryStorage(storage);
+    const loaded = await persistence.load();
+    await persistence.save({ ...loaded, readerFontSize: 160, readerTheme: "sepia" });
+
+    const restarted = await createLibraryStorage(storage).load();
+    expect(restarted.readerFontSize).toBe(160);
+    expect(restarted.readerTheme).toBe("sepia");
+  });
+
+  test("loads an existing v2 backup without a saved font size using the default", async () => {
+    const storage = new MemoryStorage();
+    storage.values.set(
+      LIBRARY_STORAGE_KEYS.current,
+      JSON.stringify({
+        schemaVersion: 2,
+        state: { ...EMPTY_LIBRARY, readerFontSize: undefined },
+      }),
+    );
+
+    const restarted = await createLibraryStorage(storage).load();
+    expect(restarted.readerFontSize).toBe(112);
+  });
+
+  test("persists metadata that is available after creating a fresh storage instance", async () => {
+    const storage = new MemoryStorage();
+    const persistence = createLibraryStorage(storage);
+    const loaded = await persistence.load();
+    const imported: StoredLibrary = {
+      ...loaded,
+      data: {
+        ...loaded.data,
+        books: [oldBook],
+        files: [
+          {
+            id: "file-1",
+            bookId: "book-1",
+            format: "M4B",
+            name: "Candide.m4b",
+            size: 456,
+            importedAt: 789,
+            availability: "available",
+            uri: "doc:books/file-1.m4b",
+          },
+        ],
+      },
+    };
+    await persistence.save(imported);
+
+    const restarted = await createLibraryStorage(storage).load();
+    expect(restarted.data.files[0]).toMatchObject({
+      name: "Candide.m4b",
+      size: 456,
+      importedAt: 789,
+      availability: "available",
+      uri: "doc:books/file-1.m4b",
+    });
+  });
+
+  test("persists edited book metadata, collection membership and collection names after restart", async () => {
+    const storage = new MemoryStorage();
+    const persistence = createLibraryStorage(storage);
+    const loaded = await persistence.load();
+    const edited: StoredLibrary = {
+      ...loaded,
+      data: {
+        ...loaded.data,
+        books: [
+          {
+            ...oldBook,
+            title: "Titre modifié",
+            author: "Auteur modifié",
+            category: "Essai",
+            description: "Description modifiée",
+            collectionIds: ["collection-1"],
+          },
+        ],
+        collections: [{ id: "collection-1", name: "À relire", createdAt: 456 }],
+      },
+    };
+    await persistence.save(edited);
+
+    const restarted = await createLibraryStorage(storage).load();
+    expect(restarted.data.books[0]).toMatchObject({
+      title: "Titre modifié",
+      author: "Auteur modifié",
+      category: "Essai",
+      description: "Description modifiée",
+      collectionIds: ["collection-1"],
+    });
+    expect(restarted.data.collections).toEqual([{ id: "collection-1", name: "À relire", createdAt: 456 }]);
+  });
+
+  test("rejects collection memberships that point to an unknown collection", async () => {
+    const storage = new MemoryStorage();
+    const persistence = createLibraryStorage(storage);
+    const loaded = await persistence.load();
+    const invalid: StoredLibrary = {
+      ...loaded,
+      data: {
+        ...loaded.data,
+        books: [{ ...oldBook, collectionIds: ["missing-collection"] }],
+      },
+    };
+
+    await expect(persistence.save(invalid)).rejects.toThrow("Les liens entre livres, fichiers et collections sont incohérents.");
+    expect(storage.values.size).toBe(0);
+  });
+
+  test("a failed write leaves the previous committed library readable", async () => {
+    const storage = new MemoryStorage();
+    const persistence = createLibraryStorage(storage);
+    await persistence.load();
+    await persistence.save(withBook(EMPTY_LIBRARY, "saved"));
+    const committed = storage.values.get(LIBRARY_STORAGE_KEYS.current);
+    storage.failSetKey = LIBRARY_STORAGE_KEYS.current;
+
+    await expect(persistence.save(withBook(EMPTY_LIBRARY, "unsaved"))).rejects.toThrow("dernière sauvegarde valide");
+
+    expect(storage.values.get(LIBRARY_STORAGE_KEYS.current)).toBe(committed);
+    const restarted = await createLibraryStorage(storage).load();
+    expect(restarted.data.books.map((book) => book.id)).toEqual(["saved"]);
+  });
+
+  test("recovers a committed journal entry after an interrupted promotion", async () => {
+    const storage = new MemoryStorage();
+    const pending = JSON.stringify({ schemaVersion: 2, state: withBook(EMPTY_LIBRARY, "recovered") });
+    storage.values.set(LIBRARY_STORAGE_KEYS.pending, pending);
+
+    const recovered = await createLibraryStorage(storage).load();
+
+    expect(recovered.data.books.map((book) => book.id)).toEqual(["recovered"]);
+    expect(storage.values.get(LIBRARY_STORAGE_KEYS.current)).toBe(pending);
+  });
+
+  test("does not turn corrupt saved data into an empty library or delete its keys", async () => {
+    const storage = new MemoryStorage();
+    storage.values.set(LIBRARY_STORAGE_KEYS.current, "{");
+    storage.values.set(LIBRARY_STORAGE_KEYS.backup, "not json");
+    const before = new Map(storage.values);
+
+    await expect(createLibraryStorage(storage).load()).rejects.toThrow("aucune donnée n’a été effacée");
+
+    expect(storage.values).toEqual(before);
+  });
+});

@@ -6,9 +6,9 @@ import { Block } from "@/components/lectoria/Block";
 import { BookRow } from "@/components/lectoria/BookRow";
 import { Chip, SearchField, SectionTitle } from "@/components/lectoria/Controls";
 import { T } from "@/components/lectoria/T";
-import { countBy, searchBooks, type SearchScope } from "@/lib/catalog";
+import { countBy, filterByFormat, filterByStatus, searchBooks, type FormatFilter, type SearchScope, type StatusFilter } from "@/lib/catalog";
 import { readable } from "@/lib/layout";
-import { useLibrary } from "@/lib/library";
+import { addSearch, clearSearches, useLibrary } from "@/lib/library";
 
 const SCOPES: { key: SearchScope; label: string }[] = [
   { key: "all", label: "Tout" },
@@ -21,11 +21,16 @@ const TONES = ["sun", "teal", "tangerine", "magenta"] as const;
 
 export default function SearchScreen() {
   const insets = useSafeAreaInsets();
-  const { books } = useLibrary();
+  const { books, searches } = useLibrary();
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<SearchScope>("all");
+  const [format, setFormat] = useState<FormatFilter>("all");
+  const [status, setStatus] = useState<StatusFilter>("all");
 
-  const results = useMemo(() => searchBooks(books, query, scope), [books, query, scope]);
+  const results = useMemo(() => {
+    const found = searchBooks(books, query, scope);
+    return filterByStatus(filterByFormat(found, format), status);
+  }, [books, query, scope, format, status]);
   const categories = useMemo(() => countBy(books, (b) => (b.category ? [b.category] : [])), [books]);
   const collections = useMemo(() => countBy(books, (b) => b.collections), [books]);
   const authors = useMemo(() => countBy(books, (b) => (b.author ? [b.author] : [])), [books]);
@@ -40,7 +45,12 @@ export default function SearchScreen() {
       <T variant="display" accessibilityRole="header">
         Recherche
       </T>
-      <SearchField value={query} onChangeText={setQuery} placeholder="Titre, auteur, catégorie, collection" />
+      <SearchField
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Titre, auteur, catégorie, collection"
+        onSubmit={() => addSearch(query)}
+      />
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -53,6 +63,32 @@ export default function SearchScreen() {
         ))}
       </ScrollView>
       {searching ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          style={{ marginHorizontal: -20 }}
+          contentContainerStyle={{ paddingHorizontal: 20, gap: 8 }}
+        >
+          {(["all", "EPUB", "PDF", "CBZ", "audio"] as FormatFilter[]).map((key) => (
+            <Chip
+              key={key}
+              label={key === "all" ? "Tous les formats" : key === "audio" ? "Audio" : key}
+              selected={format === key}
+              onPress={() => setFormat(key)}
+            />
+          ))}
+          {(["all", "current", "finished"] as StatusFilter[]).map((key) => (
+            <Chip
+              key={key}
+              label={key === "all" ? "Tous les états" : key === "current" ? "En cours" : "Terminés"}
+              selected={status === key}
+              onPress={() => setStatus(key)}
+            />
+          ))}
+        </ScrollView>
+      ) : null}
+      {searching ? (
         <T variant="caption" className="pt-inline">
           {results.length} {results.length > 1 ? "résultats" : "résultat"}
         </T>
@@ -62,6 +98,25 @@ export default function SearchScreen() {
         </T>
       ) : (
         <View className="pt-item">
+          {searches.length > 0 ? (
+            <>
+              <View className="min-h-[44px] flex-row items-center justify-between">
+                <SectionTitle>Recherches récentes</SectionTitle>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={clearSearches}
+                  className="min-h-[44px] justify-center px-stack"
+                >
+                  <T variant="strong">Effacer</T>
+                </Pressable>
+              </View>
+              <View className="flex-row flex-wrap gap-stack pb-group pt-inline">
+                {searches.map((item) => (
+                  <Chip key={item} label={item} icon="clock.arrow.circlepath" onPress={() => setQuery(item)} />
+                ))}
+              </View>
+            </>
+          ) : null}
           {categories.length > 0 ? (
             <>
               <SectionTitle>Catégories</SectionTitle>

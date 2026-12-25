@@ -7,9 +7,10 @@ import Constants from "expo-constants";
 import { useFonts } from "expo-font";
 import { Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { ReaderProvider } from "@epubjs-react-native/core";
 import { colorScheme } from "nativewind";
-import { useLayoutEffect } from "react";
-import { Platform } from "react-native";
+import { type ReactNode, useLayoutEffect, useState } from "react";
+import { ActivityIndicator, Platform, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { LovablePreviewErrorReporter } from "../components/lovable-preview-error-reporter";
@@ -24,6 +25,9 @@ import { ExpandHost } from "../components/ui/ExpandCard";
 import { ReduceMotionSync, useEntranceReady } from "../lib/motion";
 import { navigationThemes, useAppColorScheme } from "../lib/theme";
 import { ToastHost } from "../components/ui/Toast";
+import { NBButton } from "../components/lectoria/Button";
+import { T } from "../components/lectoria/T";
+import { retryLibraryStorage, useLibrary } from "../lib/library";
 
 // Only Quick view has a document; the phone's type check has no DOM types.
 declare const document: {
@@ -58,6 +62,46 @@ export const unstable_settings = {
     return homeRoutes ? findHomeRoute(homeRoutes.keys()) : undefined;
   },
 };
+
+function LibraryStorageBoundary({ children }: { children: ReactNode }) {
+  const { ready, storageError } = useLibrary();
+  const [retrying, setRetrying] = useState(false);
+
+  if (!ready && !storageError) {
+    return (
+      <View className="flex-1 items-center justify-center bg-background">
+        <ActivityIndicator />
+      </View>
+    );
+  }
+  if (storageError) {
+    return (
+      <View className="flex-1 items-center justify-center gap-item bg-background px-margin">
+        <T variant="title" accessibilityRole="header" className="text-center">
+          Bibliothèque locale indisponible
+        </T>
+        <T variant="body" className="text-center text-muted-foreground">
+          {storageError}
+        </T>
+        <T variant="caption" className="text-center">
+          Aucune donnée n’a été réinitialisée. Réessayez pour restaurer ou enregistrer votre bibliothèque.
+        </T>
+        <NBButton
+          label="Réessayer"
+          tone="tangerine"
+          loading={retrying}
+          disabled={retrying}
+          onPress={() => {
+            setRetrying(true);
+            void retryLibraryStorage().finally(() => setRetrying(false));
+          }}
+          outerClassName="self-stretch"
+        />
+      </View>
+    );
+  }
+  return children;
+}
 
 export default function RootLayout() {
   const scheme = useAppColorScheme();
@@ -98,17 +142,21 @@ export default function RootLayout() {
                 <ReduceMotionSync />
                 <OSBridge />
                 <StatusBar style="auto" />
-                <ExpandHost>
-                  <Stack
-                    screenOptions={{
-                      headerShown: false,
-                      ...platformStackOptions,
-                    }}
-                  />
-                </ExpandHost>
-                <Welcome />
-                <Launch />
-                <ToastHost />
+                <LibraryStorageBoundary>
+                  <ReaderProvider>
+                    <ExpandHost>
+                      <Stack
+                        screenOptions={{
+                          headerShown: false,
+                          ...platformStackOptions,
+                        }}
+                      />
+                    </ExpandHost>
+                  </ReaderProvider>
+                  <Welcome />
+                  <Launch />
+                  <ToastHost />
+                </LibraryStorageBoundary>
               </ThemeProvider>
             </LovableSimulatorGuard>
           </LovablePreviewSafeArea>

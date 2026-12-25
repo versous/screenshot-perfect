@@ -2,41 +2,32 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Crypto from "expo-crypto";
 import { useSyncExternalStore } from "react";
 
-import type { Activity, Book, BookFile, BookRecord, Format, LibraryData, Progress, Tone } from "./catalog";
-import { collectionNameFree, joinBooks, kindsOf, rememberSearch, TONES, withFinished } from "./catalog";
+import type { Book, BookFile, BookRecord, Format, LibraryData, Progress, Tone } from "./catalog";
+import { collectionNameFree, joinBooks, kindsOf, rememberSearch, TONES, withFinished, withReadProgress, withRenamedCollection } from "./catalog";
 import type { LanguageChoice } from "./i18n/translate";
+import {
+  createLibraryStorage,
+  EMPTY_LIBRARY,
+  type Layout,
+  type ReaderFontSize,
+  type ReaderTheme,
+  type StoredLibrary,
+} from "./library-storage";
+import { hasStoredFile } from "./import/device";
 
-export type ReaderTheme = "clair" | "sombre" | "sepia";
+export type { Layout, ReaderFontSize, ReaderTheme } from "./library-storage";
 
 /** Everything kept on the device. Books, files and progress stay separate records. */
-export type Layout = "grid" | "list";
-type Stored = {
-  data: LibraryData;
-  activity: Activity[];
-  readerTheme: ReaderTheme;
-  language: LanguageChoice;
-  layout: Layout;
-  /** True once the first-launch presentation has been seen. */
-  welcomed: boolean;
-  searches: string[];
-};
-type State = Stored & {
+type State = StoredLibrary & {
   /** `data` joined for the screens. */
   books: Book[];
   /** False until the saved library has been read from the device. */
   ready: boolean;
+  storageError: string | null;
 };
 
-const STORAGE_KEY = "lectoria.library.v1";
-const EMPTY: Stored = {
-  data: { books: [], files: [], progress: [], collections: [] },
-  activity: [],
-  readerTheme: "clair",
-  language: "system",
-  layout: "grid",
-  welcomed: false,
-  searches: [],
-};
+const persistence = createLibraryStorage(AsyncStorage);
+const EMPTY: StoredLibrary = EMPTY_LIBRARY;
 
 // Example books: added only on request, flagged `sample`, never counted in statistics.
 type Sample = {
@@ -197,7 +188,16 @@ function sampleData(now: number): LibraryData {
       sample: true,
     });
     for (const format of s.formats) {
-      files.push({ id: `${id}-${format}`, bookId: id, format, name: `${s.title}.${format.toLowerCase()}`, size: 0, uri: null });
+      files.push({
+        id: `${id}-${format}`,
+        bookId: id,
+        format,
+        name: `${s.title}.${format.toLowerCase()}`,
+        size: 0,
+        importedAt: now - s.addedDaysAgo * DAY,
+        availability: "example",
+        uri: null,
+      });
     }
     if (s.read) progress.push({ bookId: id, kind: "read", fraction: s.read[0], label: s.read[1], updatedAt: opened ?? now });
     if (s.audio) progress.push({ bookId: id, kind: "audio", fraction: s.audio[0], label: s.audio[1], updatedAt: opened ?? now });
@@ -207,30 +207,83 @@ function sampleData(now: number): LibraryData {
 
 const isSampleId = (id: string) => id.startsWith("sample-");
 
-let state: State = { ...EMPTY, books: [], ready: false };
+let state: State = { ...EMPTY, books: [], ready: false, storageError: null };
 const listeners = new Set<() => void>();
+let loadPromise: Promise<void> | null = null;
+let writes = Promise.resolve();
+let writeVersion = 0;
 
-function set(next: Partial<Stored>, save = true) {
-  const data = next.data ?? state.data;
-  state = { ...state, ...next, books: next.data ? joinBooks(data) : state.books, ready: true };
-  for (const notify of listeners) notify();
-  if (save) {
-    const { books: _books, ready: _ready, ...stored } = state;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(stored)).catch(() => {});
-  }
+function notify() {
+  for (const listener of listeners) listener();
 }
 
-let loading = false;
+function storedSnapshot(): StoredLibrary {
+  const { books: _books, ready: _ready, storageError: _storageError, ...stored } = state;
+  return stored;
+}
+
+function set(next: Partial<StoredLibrary>, save = true) {
+  const data = next.data ?? state.data;
+  state = { ...state, ...next, books: next.data ? joinBooks(data) : state.books, ready: true };
+  notify();
+  if (!save) return;
+
+  const snapshot = storedSnapshot();
+  const version = ++writeVersion;
+  const saveSnapshot = () => persistence.save(snapshot);
+  writes = writes.then(saveSnapshot, saveSnapshot).then(
+    () => {
+      if (version === writeVersion) {
+        state = { ...state, storageError: null };
+        notify();
+      }
+    },
+    (error: unknown) => {
+      if (version === writeVersion) {
+        state = {
+          ...state,
+          storageError:
+            error instanceof Error
+              ? error.message
+              : "Impossible d’enregistrer la bibliothèque. La dernière sauvegarde valide est conservée.",
+        };
+        notify();
+      }
+    },
+  );
+}
+
 /** Reads the saved library once, the first time a screen asks for it. */
 function load() {
-  if (loading) return;
-  loading = true;
-  AsyncStorage.getItem(STORAGE_KEY)
-    .then((raw) => {
-      const saved = raw ? (JSON.parse(raw) as Partial<Stored>) : {};
-      set({ ...EMPTY, ...saved, data: { ...EMPTY.data, ...saved.data } }, false);
+  if (loadPromise) return;
+  loadPromise = persistence
+    .load()
+    .then(async (saved) => {
+      const files = await Promise.all(
+        saved.data.files.map(async (file) => {
+          if (file.availability === "example") return file;
+          const availability: BookFile["availability"] = (await hasStoredFile(file.uri)) ? "available" : "missing";
+          return availability === file.availability ? file : { ...file, availability };
+        }),
+      );
+      const data = files.some((file, index) => file !== saved.data.files[index])
+        ? { ...saved.data, files }
+        : saved.data;
+      state = { ...saved, data, books: joinBooks(data), ready: true, storageError: null };
+      notify();
+      if (data !== saved.data) set({ data });
     })
-    .catch(() => set({ ...EMPTY }, false));
+    .catch((error: unknown) => {
+      state = {
+        ...state,
+        ready: false,
+        storageError:
+          error instanceof Error
+            ? error.message
+            : "Impossible de lire la bibliothèque locale. Aucune donnée n’a été effacée.",
+      };
+      notify();
+    });
 }
 
 function subscribe(notify: () => void) {
@@ -245,6 +298,41 @@ const read = () => state;
 
 export function useLibrary(): State {
   return useSyncExternalStore(subscribe, read, read);
+}
+
+/** Retries loading or saving without resetting any stored value. */
+export async function retryLibraryStorage(): Promise<void> {
+  if (!state.ready) {
+    loadPromise = null;
+    state = { ...state, storageError: null };
+    notify();
+    load();
+    await loadPromise;
+    return;
+  }
+  const version = ++writeVersion;
+  const saveSnapshot = () => persistence.save(storedSnapshot());
+  writes = writes.then(saveSnapshot, saveSnapshot).then(
+    () => {
+      if (version === writeVersion) {
+        state = { ...state, storageError: null };
+        notify();
+      }
+    },
+    (error: unknown) => {
+      if (version === writeVersion) {
+        state = {
+          ...state,
+          storageError:
+            error instanceof Error
+              ? error.message
+              : "Impossible d’enregistrer la bibliothèque. La dernière sauvegarde valide est conservée.",
+        };
+        notify();
+      }
+    },
+  );
+  await writes;
 }
 
 export function useBook(id: string | undefined): Book | undefined {
@@ -283,6 +371,18 @@ export function markOpened(id: string) {
   set({ data: { ...data, books: data.books.map((b) => (b.id === id ? { ...b, lastOpenedAt: Date.now() } : b)) } });
 }
 
+/** Saves an EPUB position without changing the separate audio progression. */
+export function setReadProgress(id: string, fraction: number, cfi?: string) {
+  const { data } = state;
+  if (!data.books.some((b) => b.id === id)) return;
+  set({
+    data: {
+      ...data,
+      progress: withReadProgress(data.progress, id, fraction, cfi, Date.now()),
+    },
+  });
+}
+
 /** Removes the example books and their collections; the user's own books stay. */
 export function clearSamples() {
   const { data } = state;
@@ -315,6 +415,10 @@ export function restoreSamples() {
 
 export function setReaderTheme(readerTheme: ReaderTheme) {
   set({ readerTheme });
+}
+
+export function setReaderFontSize(readerFontSize: ReaderFontSize) {
+  set({ readerFontSize });
 }
 
 export function setLanguage(language: LanguageChoice) {
@@ -350,7 +454,7 @@ export type NewBook = {
 };
 
 /** Adds an imported book with its file. Missing author, category, description or cover never stop it. */
-export function addBook(input: NewBook) {
+export async function addBook(input: NewBook): Promise<void> {
   const { data } = state;
   const now = Date.now();
   const record: BookRecord = {
@@ -365,13 +469,18 @@ export function addBook(input: NewBook) {
     collectionIds: [],
   };
   set({ data: { ...data, books: [...data.books, record], files: [...data.files, { ...input.file, id: newId(), bookId: input.id }] } });
+  await writes;
+  if (state.storageError) throw new Error(state.storageError);
 }
 
 export type BookEdit = Pick<BookRecord, "title" | "author" | "category" | "description">;
 
-export function updateBook(id: string, edit: BookEdit) {
+export async function updateBook(id: string, edit: BookEdit): Promise<void> {
   const { data } = state;
+  if (!data.books.some((book) => book.id === id)) return;
   set({ data: { ...data, books: data.books.map((b) => (b.id === id ? { ...b, ...edit } : b)) } });
+  await writes;
+  if (state.storageError) throw new Error(state.storageError);
 }
 
 /** Marks every version of a book finished, or puts its progress back to zero. */
@@ -388,6 +497,17 @@ export function createCollection(name: string): string | null {
   const id = newId();
   set({ data: { ...data, collections: [...data.collections, { id, name: name.trim(), createdAt: Date.now() }] } });
   return id;
+}
+
+/** Renames a collection; returns false for a blank, duplicate or missing collection. */
+export async function renameCollection(id: string, name: string): Promise<boolean> {
+  const { data } = state;
+  const collections = withRenamedCollection(data.collections, id, name);
+  if (!collections) return false;
+  set({ data: { ...data, collections } });
+  await writes;
+  if (state.storageError) throw new Error(state.storageError);
+  return true;
 }
 
 /** Deletes a collection, never its books, and returns the way back, for an Undo toast. */

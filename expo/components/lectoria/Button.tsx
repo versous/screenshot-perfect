@@ -54,9 +54,10 @@ type IconButtonProps = {
   onPress: () => void;
   tone?: BlockTone;
   depth?: number;
+  disabled?: boolean;
 };
 
-export function IconButton({ icon, label, onPress, tone = "card", depth = 3 }: IconButtonProps) {
+export function IconButton({ icon, label, onPress, tone = "card", depth = 3, disabled }: IconButtonProps) {
   const onSurface = tone === "card" || tone === "ground";
   return (
     <Block
@@ -64,6 +65,7 @@ export function IconButton({ icon, label, onPress, tone = "card", depth = 3 }: I
       corner="control"
       depth={depth}
       onPress={onPress}
+      disabled={disabled}
       accessibilityLabel={label}
       className="h-[44px] w-[44px] items-center justify-center"
     >

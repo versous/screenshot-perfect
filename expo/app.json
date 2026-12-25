@@ -1,13 +1,17 @@
 {
   "expo": {
     "name": "Lectoria",
-    "slug": "p98e7e5ee020c4adc9a43adff6e4a38ef",
+    "slug": "lectoria",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "scheme": "p98e7e5ee020c4adc9a43adff6e4a38ef",
-    "platforms": ["ios", "android", "web"],
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
     "ios": {
       "supportsTablet": false,
       "requireFullScreen": true,
@@ -29,6 +33,17 @@
     "android": {
       "package": "app.p98e7e5ee020c4adc9a43adff6e4a38ef",
       "versionCode": 2
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "9078a285-a6e5-400e-b4c5-3e33c9bd444e"
+      }
+    },
+    "owner": "versouss-team"
   }
 }

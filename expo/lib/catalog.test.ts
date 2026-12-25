@@ -70,7 +70,16 @@ describe("search", () => {
 
 describe("progress", () => {
   const record = { id: "x", title: "X", author: null, category: null, description: null, cover: null, tone: "sun" as const, addedAt: 1, collectionIds: ["c1"] };
-  const file = (id: string, format: "EPUB" | "M4B") => ({ id, bookId: "x", format, name: id, size: 1, uri: null });
+  const file = (id: string, format: "EPUB" | "M4B") => ({
+    id,
+    bookId: "x",
+    format,
+    name: id,
+    size: 1,
+    importedAt: 1,
+    availability: "available" as const,
+    uri: null,
+  });
 
   test("digital and audio progress are stored and shown separately", () => {
     const [joined] = joinBooks({
@@ -107,7 +116,7 @@ describe("statistics", () => {
   });
 });
 
-import { collectionNameFree, kindsOf, rememberSearch, withFinished } from "./catalog";
+import { collectionNameFree, kindsOf, rememberSearch, withFinished, withReadProgress, withRenamedCollection } from "./catalog";
 
 describe("marking a book", () => {
   test("finished sets every version to 100 %, unread back to 0, and leaves other books alone", () => {
@@ -120,6 +129,16 @@ describe("marking a book", () => {
     expect(done.find((p) => p.bookId === "b")?.fraction).toBe(0.2);
     const reset = withFinished(done, "a", kindsOf(["EPUB", "M4B"]), false, 6);
     expect(reset.filter((p) => p.bookId === "a").every((p) => p.fraction === 0)).toBe(true);
+  });
+
+  test("EPUB CFI progress replaces only the read record and leaves audio progress intact", () => {
+    const before = [
+      { bookId: "a", kind: "read" as const, fraction: 0.2, label: "epubcfi(/6/2)", updatedAt: 1 },
+      { bookId: "a", kind: "audio" as const, fraction: 0.7, updatedAt: 2 },
+    ];
+    const updated = withReadProgress(before, "a", 0.45, "epubcfi(/6/8)", 9);
+    expect(updated.find((p) => p.kind === "read")).toMatchObject({ fraction: 0.45, label: "epubcfi(/6/8)", updatedAt: 9 });
+    expect(updated.find((p) => p.kind === "audio")).toMatchObject({ fraction: 0.7, updatedAt: 2 });
   });
 });
 
@@ -137,5 +156,19 @@ describe("collections", () => {
     expect(collectionNameFree(list, "a finir")).toBe(false);
     expect(collectionNameFree(list, "  ")).toBe(false);
     expect(collectionNameFree(list, "Voyages")).toBe(true);
+  });
+
+  test("renames a collection without changing its id or creation date", () => {
+    const list = [
+      { id: "c1", name: "À finir", createdAt: 10 },
+      { id: "c2", name: "Voyages", createdAt: 20 },
+    ];
+    expect(withRenamedCollection(list, "c1", "  En cours  ")).toEqual([
+      { id: "c1", name: "En cours", createdAt: 10 },
+      { id: "c2", name: "Voyages", createdAt: 20 },
+    ]);
+    expect(withRenamedCollection(list, "c1", "voyages")).toBeNull();
+    expect(withRenamedCollection(list, "c1", "  ")).toBeNull();
+    expect(withRenamedCollection(list, "missing", "Autre")).toBeNull();
   });
 });

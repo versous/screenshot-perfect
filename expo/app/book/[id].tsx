@@ -1,27 +1,57 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect } from "react";
-import { ScrollView, View } from "react-native";
+import { useEffect, useState } from "react";
+import { ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Block } from "@/components/lectoria/Block";
 import { BookCover, FormatBadges, ProgressBar } from "@/components/lectoria/Book";
 import { IconButton, NBButton } from "@/components/lectoria/Button";
+import { CustomModal } from "@/components/lectoria/CustomModal";
 import { Icon } from "@/components/lectoria/Icon";
 import { T } from "@/components/lectoria/T";
-import { hasAudio, hasReading, isPaired, percent } from "@/lib/catalog";
+import { hasAudio, hasReading, isPaired, percent, sizeLabel } from "@/lib/catalog";
 import { readable } from "@/lib/layout";
-import { markOpened, useBook } from "@/lib/library";
-import { useSoon } from "@/lib/soon";
+import { markOpened, updateBook, useBook } from "@/lib/library";
 
 export default function BookScreen() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const book = useBook(id);
+  const [editOpen, setEditOpen] = useState(false);
+  const [title, setTitle] = useState("");
+  const [author, setAuthor] = useState("");
+  const [category, setCategory] = useState("");
+  const [description, setDescription] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (id) markOpened(id);
   }, [id]);
-  const soon = useSoon();
   const back = () => (router.canGoBack() ? router.back() : router.replace("/"));
+
+  const saveMetadata = async () => {
+    if (!book) return;
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      setEditError("Le titre ne peut pas être vide.");
+      return;
+    }
+    setSaving(true);
+    setEditError(null);
+    try {
+      await updateBook(book.id, {
+        title: cleanTitle,
+        author: author.trim() || null,
+        category: category.trim() || null,
+        description: description.trim() || null,
+      });
+      setEditOpen(false);
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : "Impossible d’enregistrer les informations du livre.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   if (!book) {
     return (
@@ -39,8 +69,20 @@ export default function BookScreen() {
       className="flex-1 bg-background"
       contentContainerStyle={{ ...readable, paddingTop: insets.top + 12, paddingHorizontal: 20, paddingBottom: insets.bottom + 32 }}
     >
-      <View className="flex-row">
+      <View className="flex-row items-center justify-between">
         <IconButton icon="chevron.left" label="Retour" onPress={back} />
+        <IconButton
+          icon="pencil"
+          label="Modifier les informations"
+          onPress={() => {
+            setTitle(book.title);
+            setAuthor(book.author ?? "");
+            setCategory(book.category ?? "");
+            setDescription(book.description ?? "");
+            setEditError(null);
+            setEditOpen(true);
+          }}
+        />
       </View>
 
       <View className="items-center pt-inset">
@@ -58,11 +100,37 @@ export default function BookScreen() {
           {[book.category ?? "Sans catégorie", ...book.collections].join(" · ")}
         </T>
         <FormatBadges formats={book.formats} className="justify-center pt-stack" />
+        {book.files[0] ? (
+          <T variant="caption" className="text-center">
+            {`Importé le ${new Date(book.files[0].importedAt).toLocaleDateString("fr-FR")} · ${sizeLabel(book.files.reduce((sum, file) => sum + file.size, 0))}`}
+          </T>
+        ) : null}
+        {book.files.some((file) => file.availability === "missing") ? (
+          <T variant="caption" className="text-center text-destructive">
+            Un fichier associé n’est plus disponible sur cet appareil.
+          </T>
+        ) : null}
       </View>
 
       <View className="flex-row gap-item pt-margin">
-        {hasReading(book) ? <NBButton label="Lire" icon="book.fill" tone="sun" onPress={soon} outerClassName="flex-1" /> : null}
-        {hasAudio(book) ? <NBButton label="Écouter" icon="headphones" tone="teal" onPress={soon} outerClassName="flex-1" /> : null}
+        {hasReading(book) ? (
+          <NBButton
+            label="Lire"
+            icon="book.fill"
+            tone="sun"
+            onPress={() => router.push({ pathname: "/reader/[id]", params: { id: book.id } })}
+            outerClassName="flex-1"
+          />
+        ) : null}
+        {hasAudio(book) ? (
+          <NBButton
+            label="Écouter"
+            icon="headphones"
+            tone="teal"
+            onPress={() => router.push({ pathname: "/audio/[id]", params: { id: book.id } })}
+            outerClassName="flex-1"
+          />
+        ) : null}
       </View>
 
       <View className="gap-item pt-group">
@@ -110,6 +178,47 @@ export default function BookScreen() {
           {book.description ?? "Aucune description trouvée dans le fichier. Vous pourrez en ajouter une."}
         </T>
       </View>
+
+      <CustomModal visible={editOpen} title="Modifier les informations" onClose={() => setEditOpen(false)} className="max-h-[88%]">
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-stack">
+          <TextInput
+            value={title}
+            onChangeText={setTitle}
+            placeholder="Titre"
+            accessibilityLabel="Titre"
+            returnKeyType="next"
+            className="min-h-[50px] rounded-control border-2 border-ink bg-card px-item font-sans text-[16px] text-foreground"
+          />
+          <TextInput
+            value={author}
+            onChangeText={setAuthor}
+            placeholder="Auteur"
+            accessibilityLabel="Auteur"
+            returnKeyType="next"
+            className="min-h-[50px] rounded-control border-2 border-ink bg-card px-item font-sans text-[16px] text-foreground"
+          />
+          <TextInput
+            value={category}
+            onChangeText={setCategory}
+            placeholder="Catégorie"
+            accessibilityLabel="Catégorie"
+            returnKeyType="next"
+            className="min-h-[50px] rounded-control border-2 border-ink bg-card px-item font-sans text-[16px] text-foreground"
+          />
+          <TextInput
+            value={description}
+            onChangeText={setDescription}
+            placeholder="Description"
+            accessibilityLabel="Description"
+            multiline
+            textAlignVertical="top"
+            className="min-h-[100px] rounded-control border-2 border-ink bg-card px-item py-stack font-sans text-[16px] text-foreground"
+          />
+          {editError ? <T variant="caption" className="text-destructive">{editError}</T> : null}
+          <NBButton label="Enregistrer" tone="sun" onPress={() => void saveMetadata()} loading={saving} disabled={saving} />
+          <NBButton label="Annuler" tone="card" onPress={() => setEditOpen(false)} disabled={saving} />
+        </ScrollView>
+      </CustomModal>
     </ScrollView>
   );
 }

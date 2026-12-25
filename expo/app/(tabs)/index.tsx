@@ -14,7 +14,6 @@ import { type Book, isCurrent, isFinished, mainProgress, percent, weekOf } from 
 import { useI18n } from "@/lib/i18n";
 import { readable } from "@/lib/layout";
 import { clearSamples, restoreSamples, useLibrary } from "@/lib/library";
-import { useSoon } from "@/lib/soon";
 import { cn } from "@/lib/utils";
 
 function ResumeCard({ book }: { book: Book }) {
@@ -118,7 +117,6 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { books, ready } = useLibrary();
   const { t, tn, ago, locale } = useI18n();
-  const soon = useSoon();
   const now = new Date();
   const hour = now.getHours();
   const today = now.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
@@ -127,9 +125,12 @@ export default function HomeScreen() {
   const opened = books.filter((b) => b.lastOpenedAt !== undefined).sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0));
   const current = opened.find((b) => !isFinished(b)) ?? opened[0];
   const inProgress = books.filter((b) => b.id !== current?.id && isCurrent(b));
-  const recent = opened.filter((b) => b.id !== current?.id).slice(0, 4);
-  // Example books are never counted.
+  // Example books are never counted or shown in the recent-imported section.
   const own = books.filter((b) => !b.sample);
+  const recent = [...own]
+    .filter((b) => b.id !== current?.id)
+    .sort((a, b) => b.addedAt - a.addedAt)
+    .slice(0, 4);
   const finished = own.filter(isFinished).length;
   const hasSamples = books.some((b) => b.sample);
 
@@ -168,7 +169,7 @@ export default function HomeScreen() {
           <T variant="body" className="text-center text-muted-foreground">
             {t("home.emptyBody")}
           </T>
-          <NBButton label={t("home.importFirst")} icon="plus" tone="tangerine" onPress={soon} outerClassName="mt-item self-stretch" />
+          <NBButton label={t("home.importFirst")} icon="plus" tone="tangerine" onPress={() => router.push("/import")} outerClassName="mt-item self-stretch" />
           <NBButton label={t("home.trySamples")} tone="card" onPress={restoreSamples} outerClassName="self-stretch" />
         </View>
       ) : (
@@ -194,7 +195,7 @@ export default function HomeScreen() {
           ) : null}
 
           <View className="px-margin pt-inset">
-            <NBButton label={t("home.import")} icon="plus" tone="tangerine" onPress={soon} />
+            <NBButton label={t("home.import")} icon="plus" tone="tangerine" onPress={() => router.push("/import")} />
           </View>
 
           {inProgress.length > 0 ? (

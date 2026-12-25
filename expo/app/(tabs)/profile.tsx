@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { router } from "expo-router";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SFSymbol } from "sf-symbols-typescript";
@@ -12,7 +13,6 @@ import { T } from "@/components/lectoria/T";
 import { useToast } from "@/components/ui/Toast";
 import { readable } from "@/lib/layout";
 import { clearSamples, type ReaderTheme, restoreSamples, setReaderTheme, useLibrary } from "@/lib/library";
-import { useSoon } from "@/lib/soon";
 import { readerThemes } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
@@ -47,7 +47,6 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const { books, readerTheme } = useLibrary();
   const toast = useToast();
-  const soon = useSoon();
 
   return (
     <ScrollView
@@ -85,7 +84,7 @@ export default function ProfileScreen() {
             </View>
           ))}
         </View>
-        <NBButton label="Découvrir Premium" tone="ink" onPress={soon} />
+        <NBButton label="Découvrir Premium" tone="ink" onPress={() => router.push("/premium")} />
       </Block>
 
       <View className="gap-item pt-group">
@@ -126,8 +125,8 @@ export default function ProfileScreen() {
         <SectionTitle>Application</SectionTitle>
         <Block className="overflow-hidden">
           <Row first icon="globe" label="Langue" value="Français" />
-          <Row icon="moon" label="Thème" value="Suit le réglage du téléphone" />
-          <Row icon="arrow.triangle.2.circlepath" label="Synchronisation" value="Désactivée" trailing={<PremiumTag />} />
+          <Row icon="moon" label="Thème" value="Suit le réglage du téléphone" onPress={() => router.push("/settings")} />
+          <Row icon="arrow.triangle.2.circlepath" label="Synchronisation" value="Désactivée" trailing={<PremiumTag />} onPress={() => router.push("/account")} />
         </Block>
       </View>
 
@@ -159,8 +158,8 @@ export default function ProfileScreen() {
       <View className="gap-item pt-group">
         <SectionTitle>Confidentialité et aide</SectionTitle>
         <Block className="overflow-hidden">
-          <Row first icon="lock" label="Confidentialité" value="Sans compte, rien ne quitte ce téléphone" />
-          <Row icon="questionmark.circle" label="Aide" onPress={soon} />
+          <Row first icon="lock" label="Confidentialité" value="Sans compte, rien ne quitte ce téléphone" onPress={() => router.push("/settings")} />
+          <Row icon="person.crop.circle" label="Compte invité" value="Créer un compte" onPress={() => router.push("/account")} />
         </Block>
       </View>
     </ScrollView>
