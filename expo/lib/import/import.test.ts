@@ -4,7 +4,7 @@ import { strToU8, zipSync } from "fflate";
 import { readCbz, readEpub } from "./archive";
 import { copyStream } from "./copy-stream";
 import { inspectMetadata, validateFileHeader } from "./inspect";
-import { checkFile, findDuplicate, formatOf, guessFromName, MAX_FILE_SIZE, suggestCategory } from "./rules";
+import { checkFile, findDuplicate, formatOf, guessFromName, headMatches, MAX_FILE_SIZE, saveProblemOf, suggestCategory } from "./rules";
 
 describe("supported formats", () => {
   test("EPUB, PDF, CBZ, MP3, M4A, M4B, WAV and AAC are accepted", () => {
@@ -157,5 +157,34 @@ describe("persistent file copy", () => {
         if (copied > 0) controller.abort();
       }),
     ).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+describe("why keeping a file failed", () => {
+  test("no room left on the phone", () => {
+    expect(saveProblemOf(new Error("write failed: ENOSPC (No space left on device)"))).toBe("space");
+  });
+  test("no right to read the file", () => {
+    expect(saveProblemOf(new Error("java.lang.SecurityException: Permission Denial: reading content://…"))).toBe("permission");
+  });
+  test("anything else is a copy error", () => {
+    expect(saveProblemOf(new Error("boom"))).toBe("save");
+    expect(saveProblemOf(undefined)).toBe("save");
+  });
+});
+
+describe("a file whose content is not its format", () => {
+  const bytes = (text: string) => new Uint8Array([...text].map((c) => c.charCodeAt(0)));
+  test("a PDF starts with %PDF", () => {
+    expect(headMatches("PDF", bytes("%PDF-1.7"))).toBe(true);
+    expect(headMatches("PDF", bytes("hello world"))).toBe(false);
+  });
+  test("an EPUB or a CBZ is a zip archive", () => {
+    expect(headMatches("EPUB", bytes("PK\u0003\u0004"))).toBe(true);
+    expect(headMatches("CBZ", bytes("Rar!"))).toBe(false);
+  });
+  test("audio is not judged on its first bytes", () => {
+    expect(headMatches("MP3", bytes("ID3"))).toBe(true);
+    expect(headMatches("M4B", new Uint8Array(0))).toBe(true);
   });
 });

@@ -80,3 +80,21 @@ export function suggestCategory(format: Format, subject: string | null | undefin
   if (isAudio(format)) return audiobook;
   return null;
 }
+
+export type SaveProblem = "space" | "permission" | "save";
+
+/** Why keeping a file failed, from what the phone reported: no room left, no right to read it, or anything else. */
+export function saveProblemOf(error: unknown): SaveProblem {
+  const text = String((error as { message?: unknown } | null)?.message ?? error ?? "").toLowerCase();
+  if (/enospc|no space|not enough (free )?(space|storage)|insufficient|disk (is )?full|quota/.test(text)) return "space";
+  if (/eacces|eperm|permission|denied|securityexception|not (allowed|permitted)/.test(text)) return "permission";
+  return "save";
+}
+
+/** Whether the first bytes are those of the format. Audio files start in too many ways to be checked. */
+export function headMatches(format: Format, head: Uint8Array): boolean {
+  const starts = (text: string) => head.length >= text.length && [...text].every((ch, i) => head[i] === ch.charCodeAt(0));
+  if (format === "PDF") return starts("%PDF");
+  if (format === "EPUB" || format === "CBZ") return starts("PK");
+  return true;
+}
