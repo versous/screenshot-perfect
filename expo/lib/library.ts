@@ -2,8 +2,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Crypto from "expo-crypto";
 import { useSyncExternalStore } from "react";
 
-import type { Book, BookFile, BookRecord, Format, LibraryData, Progress, Tone } from "./catalog";
-import { collectionNameFree, joinBooks, kindsOf, rememberSearch, TONES, withFinished, withReadProgress, withRenamedCollection } from "./catalog";
+import type { AudioPlaybackRate, Book, BookFile, BookRecord, Format, LibraryData, Progress, Tone } from "./catalog";
+import { applyAudioChapterChanges } from "./audio-chapters";
+import { collectionNameFree, isAudio, isAudioPlaybackRate, joinBooks, kindsOf, normalizeAudioPlaybackRate, rememberSearch, TONES, withAudioProgress, withAudioTrackLayout, withFinished, withReadProgress, withRenamedCollection } from "./catalog";
 import type { LanguageChoice } from "./i18n/translate";
 import {
   createLibraryStorage,
@@ -383,6 +384,86 @@ export function setReadProgress(id: string, fraction: number, cfi?: string) {
   });
 }
 
+export function getAudioBookmark(id: string): {
+  trackId?: string;
+  positionSeconds: number;
+  trackPositions?: Readonly<Record<string, number>>;
+} {
+  const progress = state.data.progress.find((item) => item.bookId === id && item.kind === "audio");
+  return {
+    trackId: progress?.trackId,
+    positionSeconds: progress?.positionSeconds ?? 0,
+    trackPositions: progress?.trackPositions,
+  };
+}
+
+export function getAudioPlaybackRate(id: string): AudioPlaybackRate {
+  const book = state.data.books.find((item) => item.id === id);
+  return normalizeAudioPlaybackRate(book?.audioPlaybackRate);
+}
+
+/** Stores speed as an audio-specific book preference, separate from either progress record. */
+export async function setAudioPlaybackRate(id: string, rate: AudioPlaybackRate): Promise<void> {
+  if (!isAudioPlaybackRate(rate)) throw new Error("La vitesse de lecture audio n’est pas prise en charge.");
+  const { data } = state;
+  if (!data.books.some((book) => book.id === id) || !data.files.some((file) => file.bookId === id && isAudio(file.format))) return;
+  set({
+    data: {
+      ...data,
+      books: data.books.map((book) => (book.id === id ? { ...book, audioPlaybackRate: rate } : book)),
+    },
+  });
+  await writes;
+  if (state.storageError) throw new Error(state.storageError);
+}
+
+/** Saves an audio position while preserving the separate EPUB progress record. */
+export async function setAudioProgress(
+  id: string,
+  positionSeconds: number,
+  durationSeconds?: number,
+  trackId?: string,
+  globalPositionSeconds?: number,
+  globalDurationSeconds?: number,
+): Promise<void> {
+  const { data } = state;
+  if (!data.books.some((book) => book.id === id) || !data.files.some((file) => file.bookId === id && isAudio(file.format))) return;
+  set({
+    data: {
+      ...data,
+      progress: withAudioProgress(
+        data.progress,
+        id,
+        positionSeconds,
+        durationSeconds,
+        Date.now(),
+        trackId,
+        globalPositionSeconds,
+        globalDurationSeconds,
+      ),
+    },
+  });
+  await writes;
+  if (state.storageError) throw new Error(state.storageError);
+}
+
+export async function setAudioTrackDuration(bookId: string, trackId: string, durationSeconds: number): Promise<void> {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return;
+  const { data } = state;
+  const file = data.files.find((item) => item.id === trackId && item.bookId === bookId && isAudio(item.format));
+  if (!file || (file.durationSeconds !== undefined && Math.abs(file.durationSeconds - durationSeconds) < 1)) return;
+  set({
+    data: {
+      ...data,
+      files: data.files.map((item) =>
+        item.id === trackId && item.bookId === bookId ? { ...item, durationSeconds } : item,
+      ),
+    },
+  });
+  await writes;
+  if (state.storageError) throw new Error(state.storageError);
+}
+
 /** Removes the example books and their collections; the user's own books stay. */
 export function clearSamples() {
   const { data } = state;
@@ -452,6 +533,109 @@ export type NewBook = {
   cover: string | null;
   file: Omit<BookFile, "id" | "bookId">;
 };
+
+export type NewAudioTrack = {
+  id: string;
+  format: Extract<Format, "MP3" | "M4A" | "M4B" | "WAV" | "AAC">;
+  name: string;
+  chapterTitle: string;
+  size: number;
+  importedAt: number;
+  uri: string;
+  durationSeconds?: number;
+};
+
+export type AudioTrackChange = {
+  id: string;
+  chapterTitle: string;
+  newFile?: NewAudioTrack;
+};
+
+export type NewAudioBook = Omit<NewBook, "file"> & { tracks: NewAudioTrack[] };
+
+function audioFileForBook(bookId: string, track: NewAudioTrack, order: number): BookFile {
+  return {
+    id: track.id,
+    bookId,
+    format: track.format,
+    name: track.name,
+    chapterTitle: track.chapterTitle.trim() || `Chapitre ${order + 1}`,
+    order,
+    ...(track.durationSeconds ? { durationSeconds: track.durationSeconds } : {}),
+    size: track.size,
+    importedAt: track.importedAt,
+    availability: "available",
+    uri: track.uri,
+  };
+}
+
+/** Adds one book containing ordered audio chapters in one library write. */
+export async function addAudioBook(input: NewAudioBook): Promise<void> {
+  const { data } = state;
+  if (!input.tracks.length) throw new Error("Ajoutez au moins un chapitre audio.");
+  if (new Set(input.tracks.map((track) => track.id)).size !== input.tracks.length) {
+    throw new Error("Chaque chapitre doit avoir un identifiant distinct.");
+  }
+  if (
+    data.books.some((book) => book.id === input.id) ||
+    input.tracks.some((track) => data.files.some((file) => file.id === track.id))
+  ) {
+    throw new Error("Un livre ou une piste avec cet identifiant existe déjà.");
+  }
+  const now = Date.now();
+  const record: BookRecord = {
+    id: input.id,
+    title: input.title.trim(),
+    author: input.author,
+    category: input.category,
+    description: input.description,
+    cover: input.cover,
+    tone: TONES[data.books.length % TONES.length],
+    addedAt: now,
+    collectionIds: [],
+  };
+  if (!record.title) throw new Error("Le titre du livre ne peut pas être vide.");
+  set({
+    data: {
+      ...data,
+      books: [...data.books, record],
+      files: [...data.files, ...input.tracks.map((track, index) => audioFileForBook(input.id, track, index))],
+    },
+  });
+  await writes;
+  if (state.storageError) throw new Error(state.storageError);
+}
+
+/** Saves chapter titles/order and appends newly copied tracks as a single library write. */
+export async function saveAudioTrackChanges(bookId: string, changes: readonly AudioTrackChange[]): Promise<void> {
+  const { data } = state;
+  if (!data.books.some((book) => book.id === bookId)) throw new Error("Ce livre n’est plus dans la bibliothèque.");
+  const existing = data.files.filter((file) => file.bookId === bookId && isAudio(file.format));
+  const additions = changes.filter((change) => change.newFile);
+  if (
+    additions.some((change) => data.files.some((file) => file.id === change.id))
+  ) {
+    throw new Error("La liste des chapitres a changé. Rechargez la fiche du livre puis réessayez.");
+  }
+  const nextFiles = applyAudioChapterChanges(
+    existing,
+    changes.map((change) => ({
+      id: change.id,
+      chapterTitle: change.chapterTitle,
+      ...(change.newFile ? { newTrack: audioFileForBook(bookId, change.newFile, 0) } : {}),
+    })),
+  );
+  if (!nextFiles) throw new Error("La liste des chapitres a changé. Rechargez la fiche du livre puis réessayez.");
+  set({
+    data: {
+      ...data,
+      files: [...data.files.filter((file) => !(file.bookId === bookId && isAudio(file.format))), ...nextFiles],
+      progress: withAudioTrackLayout(data.progress, bookId, nextFiles, Date.now()),
+    },
+  });
+  await writes;
+  if (state.storageError) throw new Error(state.storageError);
+}
 
 /** Adds an imported book with its file. Missing author, category, description or cover never stop it. */
 export async function addBook(input: NewBook): Promise<void> {

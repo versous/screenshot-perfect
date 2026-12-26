@@ -323,6 +323,21 @@ export default function ImportScreen() {
               </View>
               <NBButton label="Parcourir les fichiers" icon="folder" tone="tangerine" loading={phase === "picking" || phase === "analyzing"} onPress={() => void chooseBook()} />
             </Block>
+            <Block className="gap-item p-inset">
+              <View className="flex-row items-center gap-item">
+                <Icon name="headphones" size={24} />
+                <View className="flex-1">
+                  <T variant="heading">Livre audio multi-chapitres</T>
+                  <T variant="caption">Regrouper plusieurs pistes dans un seul livre</T>
+                </View>
+              </View>
+              <NBButton
+                label="Créer un livre audio"
+                icon="headphones"
+                tone="teal"
+                onPress={() => router.push("/audio-import")}
+              />
+            </Block>
           </View>
         ) : (
           <View className="gap-item pt-group">

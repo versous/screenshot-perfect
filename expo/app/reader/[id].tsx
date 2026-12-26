@@ -1,4 +1,4 @@
-import { Reader, Themes, useReader, type Section } from "@epubjs-react-native/core";
+import { Reader, ReaderProvider, Themes, useReader, type Section } from "@epubjs-react-native/core";
 import { useFileSystem } from "@epubjs-react-native/expo-file-system";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -14,13 +14,19 @@ import { hasStoredFile, resolveStored } from "@/lib/import/device";
 import { markOpened, setReadProgress, setReaderFontSize, setReaderTheme, useBook, useLibrary } from "@/lib/library";
 import { READER_FONT_SIZES, type ReaderFontSize, type ReaderTheme } from "@/lib/library-storage";
 
+const FILE_CHECK_TIMEOUT_MS = 10_000;
+const READER_OPEN_TIMEOUT_MS = 60_000;
+
 export default function ReaderScreen() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const book = useBook(id);
   const { readerTheme, readerFontSize } = useLibrary();
   const [stored, setStored] = useState<boolean | null>(null);
+  const [fileCheckError, setFileCheckError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [checkAttempt, setCheckAttempt] = useState(0);
+  const [readerAttempt, setReaderAttempt] = useState(0);
   const [tocOpen, setTocOpen] = useState(false);
   const [toc, setToc] = useState<Section[]>([]);
   const [chapter, setChapter] = useState<Section | null>(null);
@@ -32,18 +38,50 @@ export default function ReaderScreen() {
   }, [id]);
 
   useEffect(() => {
+    let active = true;
+    let settled = false;
+    setStored(null);
+    setFileCheckError(null);
+
     if (!uri) {
       setStored(false);
-      return;
+      return () => {
+        active = false;
+      };
     }
-    let active = true;
+
+    const timeout = setTimeout(() => {
+      if (!active) return;
+      settled = true;
+      setFileCheckError("La vérification du fichier EPUB a expiré. Vérifiez qu’il est toujours disponible, puis réessayez.");
+    }, FILE_CHECK_TIMEOUT_MS);
+
     void hasStoredFile(epubFile?.uri ?? null).then((available) => {
-      if (active) setStored(available);
+      if (!active || settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      setStored(available);
+    }).catch((cause: unknown) => {
+      if (!active || settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      setFileCheckError(
+        cause instanceof Error && cause.message
+          ? `Impossible de vérifier l’accès au fichier EPUB : ${cause.message}`
+          : "Impossible de vérifier l’accès au fichier EPUB. Réessayez ou réimportez-le.",
+      );
     });
     return () => {
       active = false;
+      clearTimeout(timeout);
     };
-  }, [uri, epubFile?.uri]);
+  }, [uri, epubFile?.uri, checkAttempt]);
+
+  const retryFileCheck = () => {
+    setStored(null);
+    setFileCheckError(null);
+    setCheckAttempt((attempt) => attempt + 1);
+  };
 
   if (!book) {
     return (
@@ -56,6 +94,18 @@ export default function ReaderScreen() {
     );
   }
 
+  if (fileCheckError) {
+    return (
+      <View className="flex-1 items-center justify-center gap-item bg-background px-margin" style={{ paddingTop: insets.top }}>
+        <Icon name="exclamationmark.triangle.fill" size={32} tone="destructive" />
+        <T variant="title" accessibilityRole="header" className="text-center">Vérification de l’EPUB impossible</T>
+        <T variant="body" className="text-center text-muted-foreground">{fileCheckError}</T>
+        <IconButton icon="arrow.clockwise" label="Réessayer la vérification" onPress={retryFileCheck} />
+        <IconButton icon="chevron.left" label="Retour à la fiche" onPress={() => router.replace({ pathname: "/book/[id]", params: { id } })} />
+      </View>
+    );
+  }
+
   if (stored === false || !epubFile || !uri) {
     return (
       <View className="flex-1 items-center justify-center gap-item bg-background px-margin" style={{ paddingTop: insets.top }}>
@@ -64,6 +114,7 @@ export default function ReaderScreen() {
         <T variant="body" className="text-center text-muted-foreground">
           Le fichier associé à ce livre est introuvable ou n'est pas valide.
         </T>
+        {epubFile && uri ? <IconButton icon="arrow.clockwise" label="Revérifier le fichier" onPress={retryFileCheck} /> : null}
         <IconButton icon="chevron.left" label="Retour à la fiche" onPress={() => router.replace({ pathname: "/book/[id]", params: { id } })} />
       </View>
     );
@@ -78,23 +129,32 @@ export default function ReaderScreen() {
   }
 
   return (
-    <EpubReader
-      id={id}
-      title={book.title}
-      uri={uri}
-      initialLocation={book.readPosition}
-      readerTheme={readerTheme}
-      fontSize={readerFontSize}
-      setFontSize={setReaderFontSize}
-      tocOpen={tocOpen}
-      setTocOpen={setTocOpen}
-      toc={toc}
-      setToc={setToc}
-      chapter={chapter}
-      setChapter={setChapter}
-      error={error}
-      setError={setError}
-    />
+    <ReaderProvider key={`${id}:${readerAttempt}`}>
+      <EpubReader
+        id={id}
+        title={book.title}
+        uri={uri}
+        initialLocation={book.readPosition}
+        readerTheme={readerTheme}
+        fontSize={readerFontSize}
+        setFontSize={setReaderFontSize}
+        tocOpen={tocOpen}
+        setTocOpen={setTocOpen}
+        toc={toc}
+        setToc={setToc}
+        chapter={chapter}
+        setChapter={setChapter}
+        error={error}
+        setError={setError}
+        onRetry={() => {
+          setError(null);
+          setTocOpen(false);
+          setToc([]);
+          setChapter(null);
+          setReaderAttempt((attempt) => attempt + 1);
+        }}
+      />
+    </ReaderProvider>
   );
 }
 
@@ -114,6 +174,7 @@ type ReaderProps = {
   setChapter: (chapter: Section | null) => void;
   error: string | null;
   setError: (error: string | null) => void;
+  onRetry: () => void;
 };
 
 function EpubReader(props: ReaderProps) {
@@ -130,6 +191,14 @@ function EpubReader(props: ReaderProps) {
     const nextSize = READER_FONT_SIZES[nextIndex];
     if (nextSize !== undefined) props.setFontSize(nextSize);
   };
+
+  useEffect(() => {
+    if (ready || props.error) return;
+    const timeout = setTimeout(() => {
+      props.setError("L’ouverture du livre n’a pas répondu après 60 secondes. Vérifiez le fichier puis réessayez.");
+    }, READER_OPEN_TIMEOUT_MS);
+    return () => clearTimeout(timeout);
+  }, [ready, props.error, props.setError]);
 
   const theme = useMemo(() => {
     const base = props.readerTheme === "sombre" ? Themes.DARK : props.readerTheme === "sepia" ? Themes.SEPIA : Themes.LIGHT;
@@ -209,6 +278,7 @@ function EpubReader(props: ReaderProps) {
             <Icon name="exclamationmark.triangle.fill" size={32} tone="destructive" />
             <T variant="title" className="text-center">Impossible d’ouvrir cet EPUB</T>
             <T variant="body" className="text-center text-muted-foreground">{props.error}</T>
+            <IconButton icon="arrow.clockwise" label="Réessayer l’ouverture" onPress={props.onRetry} />
             <IconButton icon="chevron.left" label="Retour" onPress={back} />
           </View>
         ) : (
@@ -224,7 +294,7 @@ function EpubReader(props: ReaderProps) {
             flow="paginated"
             defaultTheme={theme}
             onReady={() => setReady(true)}
-            onDisplayError={(reason) => props.setError(reason)}
+            onDisplayError={(reason) => props.setError(reason || "Le moteur EPUB n’a pas pu afficher ce livre.")}
             onLocationChange={(_total, location, progress, section) => {
               props.setChapter(section);
               persist(progress, location.start.cfi);

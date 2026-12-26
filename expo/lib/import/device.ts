@@ -4,6 +4,7 @@ import type * as PickerModule from "expo-document-picker";
 import { Directory, File, FileMode, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 
+import { isAudio, type Format } from "../catalog";
 import { createAbortError } from "./copy-stream";
 
 // The file chooser is a native part: a phone whose app has not been updated yet does not have it.
@@ -22,44 +23,55 @@ export const canPick = !!Picker;
 /** True where the chosen file itself is kept (the phone); false in Quick view. */
 export const keepsFiles = true;
 
-/** Opens the phone's file chooser. Null when the user backs out. */
-export async function pickFile(imagesOnly = false): Promise<Picked | null> {
-  if (!Picker) return null;
+/** Opens the phone's file chooser. An empty list means the user backed out. */
+export async function pickFiles(type: "any" | "image" | "audio" = "any", multiple = false): Promise<Picked[]> {
+  if (!Picker) return [];
   const result = await Picker.getDocumentAsync({
-    type: imagesOnly ? "image/*" : "*/*",
+    type: type === "image" ? "image/*" : type === "audio" ? "audio/*" : "*/*",
     // Expo Go's picker cache belongs to the host app, not this experience's file sandbox.
     // Keep Android's granted content URI and copy it into our own cache before reading it.
     copyToCacheDirectory: Platform.OS !== "android",
-    multiple: false,
+    multiple,
   });
-  const asset = result.canceled ? undefined : result.assets[0];
-  if (!asset) return null;
-
-  const cached = new File(
-    Paths.cache,
-    `lectoria-import-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`,
-  );
+  if (result.canceled) return [];
+  const picked: Picked[] = [];
   try {
-    await new File(asset.uri).copy(cached);
-    return {
-      name: asset.name,
-      size: cached.size ?? asset.size,
-      mime: asset.mimeType,
-      uri: cached.uri,
-    };
-  } catch (error) {
-    if (cached.exists) {
+    for (const asset of result.assets) {
+      const cached = new File(
+        Paths.cache,
+        `lectoria-import-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`,
+      );
       try {
-        cached.delete();
-      } catch (cleanupError) {
-        throw new AggregateError(
-          [error, cleanupError],
-          "La copie du fichier sélectionné a échoué et le fichier temporaire n’a pas pu être supprimé.",
-        );
+        await new File(asset.uri).copy(cached);
+        picked.push({
+          name: asset.name,
+          size: cached.size ?? asset.size,
+          mime: asset.mimeType,
+          uri: cached.uri,
+        });
+      } catch (error) {
+        if (cached.exists) cached.delete();
+        throw error;
       }
     }
+    return picked;
+  } catch (error) {
+    const cleanupErrors: unknown[] = [];
+    for (const file of picked) {
+      try {
+        discardPicked(file);
+      } catch (cleanupError) {
+        cleanupErrors.push(cleanupError);
+      }
+    }
+    if (cleanupErrors.length) throw new AggregateError([error, ...cleanupErrors], "La sélection a échoué et certains fichiers temporaires n’ont pas pu être supprimés.");
     throw error;
   }
+}
+
+/** Opens the phone's file chooser for one file. Null when the user backs out. */
+export async function pickFile(imagesOnly = false): Promise<Picked | null> {
+  return (await pickFiles(imagesOnly ? "image" : "any"))[0] ?? null;
 }
 
 /** Removes the private cache copy made for inspection and import. */
@@ -186,6 +198,25 @@ export async function hasStoredFile(path: string | null): Promise<boolean> {
   if (!path?.startsWith("doc:")) return false;
   const file = new File(Paths.document, path.slice(4));
   return file.exists && file.size > 0;
+}
+
+export async function openStoredAudio(
+  path: string | null,
+  format: Format,
+  options: { allowMissing?: boolean } = {},
+): Promise<{ uri: string; release: () => void; error?: string }> {
+  if (!isAudio(format)) {
+    throw new Error("Le format de ce fichier n’est pas pris en charge par le lecteur audio.");
+  }
+  if (!path) {
+    throw new Error("Le fichier audio est introuvable sur cet appareil. Réimportez-le depuis la bibliothèque.");
+  }
+  if (!(await hasStoredFile(path))) {
+    const error = "Le fichier audio est introuvable sur cet appareil. Réimportez-le depuis la bibliothèque.";
+    if (!options.allowMissing || !path.startsWith("doc:")) throw new Error(error);
+    return { uri: resolveStored(path), release: () => {}, error };
+  }
+  return { uri: resolveStored(path), release: () => {} };
 }
 
 /** Deletes kept files, quietly: a file already gone is not an error. */

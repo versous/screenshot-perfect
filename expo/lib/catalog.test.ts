@@ -2,13 +2,20 @@ import { describe, expect, test } from "bun:test";
 
 import {
   type Book,
+  AUDIO_PLAYBACK_RATES,
+  DEFAULT_AUDIO_PLAYBACK_RATE,
   filterByFormat,
   filterByStatus,
+  formatAudioPlaybackRate,
+  formatAudioTime,
+  isAudioPlaybackRate,
   isCurrent,
   isFinished,
   joinBooks,
+  normalizeAudioPlaybackRate,
   searchBooks,
   sortBooks,
+  withAudioTrackLayout,
   weekOf,
 } from "./catalog";
 
@@ -39,6 +46,19 @@ describe("library filters", () => {
   });
   test("a format filter keeps only that format", () => {
     expect(filterByFormat(books, "CBZ").map((b) => b.id)).toEqual(["c"]);
+  });
+});
+
+describe("audio playback speeds", () => {
+  test("supports the defined rates and defaults absent or invalid preferences to 1x", () => {
+    expect(AUDIO_PLAYBACK_RATES).toEqual([0.75, 1, 1.25, 1.5, 1.75, 2]);
+    expect(DEFAULT_AUDIO_PLAYBACK_RATE).toBe(1);
+    for (const rate of AUDIO_PLAYBACK_RATES) expect(isAudioPlaybackRate(rate)).toBe(true);
+    expect(normalizeAudioPlaybackRate(undefined)).toBe(1);
+    expect(normalizeAudioPlaybackRate(1.1)).toBe(1);
+    expect(normalizeAudioPlaybackRate("1.5")).toBe(1);
+    expect(formatAudioPlaybackRate(0.75)).toBe("0,75×");
+    expect(formatAudioPlaybackRate(1)).toBe("1×");
   });
 });
 
@@ -116,7 +136,7 @@ describe("statistics", () => {
   });
 });
 
-import { collectionNameFree, kindsOf, rememberSearch, withFinished, withReadProgress, withRenamedCollection } from "./catalog";
+import { collectionNameFree, kindsOf, rememberSearch, withAudioProgress, withFinished, withReadProgress, withRenamedCollection } from "./catalog";
 
 describe("marking a book", () => {
   test("finished sets every version to 100 %, unread back to 0, and leaves other books alone", () => {
@@ -139,6 +159,81 @@ describe("marking a book", () => {
     const updated = withReadProgress(before, "a", 0.45, "epubcfi(/6/8)", 9);
     expect(updated.find((p) => p.kind === "read")).toMatchObject({ fraction: 0.45, label: "epubcfi(/6/8)", updatedAt: 9 });
     expect(updated.find((p) => p.kind === "audio")).toMatchObject({ fraction: 0.7, updatedAt: 2 });
+  });
+
+  test("audio timestamps are independent, bounded, and formatted for display", () => {
+    const before = [
+      { bookId: "a", kind: "read" as const, fraction: 0.35, label: "epubcfi(/6/4)", updatedAt: 1 },
+      { bookId: "a", kind: "audio" as const, fraction: 0.2, positionSeconds: 20, durationSeconds: 100, updatedAt: 2 },
+      { bookId: "b", kind: "audio" as const, fraction: 0.4, positionSeconds: 40, durationSeconds: 100, updatedAt: 3 },
+    ];
+
+    const updated = withAudioProgress(before, "a", 120, 100, 9);
+    expect(updated.find((p) => p.bookId === "a" && p.kind === "audio")).toMatchObject({
+      fraction: 1,
+      label: "1:40 / 1:40",
+      positionSeconds: 100,
+      durationSeconds: 100,
+      updatedAt: 9,
+    });
+    expect(updated.find((p) => p.bookId === "a" && p.kind === "read")).toEqual(before[0]);
+    expect(updated.find((p) => p.bookId === "b" && p.kind === "audio")).toEqual(before[2]);
+
+    const withoutDuration = withAudioProgress(updated, "a", -5, undefined, 10);
+    expect(withoutDuration.find((p) => p.bookId === "a" && p.kind === "audio")).toMatchObject({
+      fraction: 0,
+      positionSeconds: 0,
+      durationSeconds: 100,
+      label: "0:00 / 1:40",
+    });
+    expect(formatAudioTime(3661)).toBe("1:01:01");
+  });
+
+  test("audio bookmarks retain the current chapter and calculate global progress when available", () => {
+    const saved = withAudioProgress([], "a", 25, 100, 3, "track-2", 125, 400);
+    expect(saved[0]).toMatchObject({
+      trackId: "track-2",
+      positionSeconds: 25,
+      durationSeconds: 100,
+      globalPositionSeconds: 125,
+      globalDurationSeconds: 400,
+      fraction: 0.3125,
+    });
+
+    const moved = withAudioProgress(saved, "a", 10, 80, 4, "track-3");
+    expect(moved[0]).toMatchObject({ trackId: "track-3", positionSeconds: 10, durationSeconds: 80 });
+    expect(moved[0].trackPositions).toEqual({ "track-2": 25, "track-3": 10 });
+    expect(moved[0].globalPositionSeconds).toBeUndefined();
+    expect(moved[0].globalDurationSeconds).toBeUndefined();
+
+    const restored = withAudioProgress(moved, "a", 35, 100, 5, "track-2");
+    expect(restored[0].trackPositions).toEqual({ "track-2": 35, "track-3": 10 });
+  });
+
+  test("track reordering recalculates a saved global bookmark by stable track id", () => {
+    const saved = [{
+      bookId: "a",
+      kind: "audio" as const,
+      fraction: 0.6,
+      positionSeconds: 20,
+      durationSeconds: 100,
+      trackId: "second",
+      globalPositionSeconds: 120,
+      globalDurationSeconds: 200,
+      updatedAt: 1,
+    }];
+    const reordered = withAudioTrackLayout(saved, "a", [
+      { id: "second", bookId: "a", format: "MP3", name: "second.mp3", size: 1, importedAt: 1, availability: "available", uri: "second", durationSeconds: 100 },
+      { id: "first", bookId: "a", format: "MP3", name: "first.mp3", size: 1, importedAt: 1, availability: "available", uri: "first", durationSeconds: 100 },
+    ], 2);
+    expect(reordered[0]).toMatchObject({
+      trackId: "second",
+      positionSeconds: 20,
+      globalPositionSeconds: 20,
+      globalDurationSeconds: 200,
+      fraction: 0.1,
+      updatedAt: 2,
+    });
   });
 });
 

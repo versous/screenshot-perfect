@@ -3,6 +3,21 @@
 export type Format = "EPUB" | "PDF" | "CBZ" | "MP3" | "M4A" | "M4B" | "WAV" | "AAC";
 export const READING_FORMATS: readonly Format[] = ["EPUB", "PDF", "CBZ"];
 export const AUDIO_FORMATS: readonly Format[] = ["MP3", "M4A", "M4B", "WAV", "AAC"];
+export const AUDIO_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+export type AudioPlaybackRate = (typeof AUDIO_PLAYBACK_RATES)[number];
+export const DEFAULT_AUDIO_PLAYBACK_RATE: AudioPlaybackRate = 1;
+
+export function isAudioPlaybackRate(value: unknown): value is AudioPlaybackRate {
+  return typeof value === "number" && AUDIO_PLAYBACK_RATES.some((rate) => rate === value);
+}
+
+export function normalizeAudioPlaybackRate(value: unknown): AudioPlaybackRate {
+  return isAudioPlaybackRate(value) ? value : DEFAULT_AUDIO_PLAYBACK_RATE;
+}
+
+export function formatAudioPlaybackRate(rate: AudioPlaybackRate): string {
+  return `${String(rate).replace(".", ",")}×`;
+}
 
 export type Tone = "sun" | "tangerine" | "teal" | "magenta";
 export const TONES: readonly Tone[] = ["sun", "tangerine", "teal", "magenta"];
@@ -21,6 +36,7 @@ export type BookRecord = {
   tone: Tone;
   addedAt: number;
   lastOpenedAt?: number;
+  audioPlaybackRate?: AudioPlaybackRate;
   collectionIds: string[];
   /** Example book, added on request and never counted in statistics. */
   sample?: boolean;
@@ -32,6 +48,10 @@ export type BookFile = {
   format: Format;
   /** Original file name, retained for duplicate checks and display. */
   name: string;
+  /** Audio chapter metadata; absent on existing single-file books. */
+  chapterTitle?: string;
+  order?: number;
+  durationSeconds?: number;
   size: number;
   importedAt: number;
   availability: "available" | "missing" | "example";
@@ -40,7 +60,21 @@ export type BookFile = {
 };
 
 export type ProgressKind = "read" | "audio";
-export type Progress = { bookId: string; kind: ProgressKind; fraction: number; label?: string; updatedAt: number };
+export type Progress = {
+  bookId: string;
+  kind: ProgressKind;
+  fraction: number;
+  label?: string;
+  positionSeconds?: number;
+  durationSeconds?: number;
+  /** Audio-only bookmark for the current chapter. Absent on legacy single-file progress. */
+  trackId?: string;
+  /** Audio-only positions keyed by stable chapter file ID. */
+  trackPositions?: Record<string, number>;
+  globalPositionSeconds?: number;
+  globalDurationSeconds?: number;
+  updatedAt: number;
+};
 export type Collection = { id: string; name: string; createdAt: number };
 /** Minutes really spent reading and listening on one day (`YYYY-MM-DD`), written by the readers. */
 export type Activity = { day: string; read: number; listened: number };
@@ -85,7 +119,8 @@ export type StatusFilter = "all" | "current" | "finished";
 export type SortKey = "added" | "title" | "author" | "opened" | "progress";
 export type SearchScope = "all" | "title" | "author" | "category" | "collection";
 
-export const isAudio = (f: Format) => AUDIO_FORMATS.includes(f);
+export const isAudio = (f: Format): f is Extract<Format, "MP3" | "M4A" | "M4B" | "WAV" | "AAC"> =>
+  AUDIO_FORMATS.includes(f);
 export const hasAudio = (b: Pick<Book, "formats">) => b.formats.some(isAudio);
 export const hasReading = (b: Pick<Book, "formats">) => b.formats.some((f) => !isAudio(f));
 export const isPaired = (b: Pick<Book, "formats">) => hasAudio(b) && hasReading(b);
@@ -209,6 +244,127 @@ export function withReadProgress(progress: readonly Progress[], bookId: string, 
       updatedAt: now,
     },
   ];
+}
+
+export function formatAudioTime(seconds: number): string {
+  const total = Math.floor(Number.isFinite(seconds) ? Math.max(0, seconds) : 0);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remainder = total % 60;
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`
+    : `${minutes}:${String(remainder).padStart(2, "0")}`;
+}
+
+/** Saves an audio timestamp without changing EPUB progress or another book's position. */
+export function withAudioProgress(
+  progress: readonly Progress[],
+  bookId: string,
+  positionSeconds: number,
+  durationSeconds: number | undefined,
+  now: number,
+  trackId?: string,
+  globalPositionSeconds?: number,
+  globalDurationSeconds?: number,
+): Progress[] {
+  const previous = progress.find((item) => item.bookId === bookId && item.kind === "audio");
+  const sameTrack = trackId === undefined || trackId === previous?.trackId;
+  const safePosition = Number.isFinite(positionSeconds) ? Math.max(0, positionSeconds) : 0;
+  const safeDuration =
+    Number.isFinite(durationSeconds) && (durationSeconds ?? 0) > 0
+      ? durationSeconds
+      : sameTrack ? previous?.durationSeconds : undefined;
+  const boundedPosition = safeDuration ? Math.min(safePosition, safeDuration) : safePosition;
+  const safeGlobalDuration =
+    Number.isFinite(globalDurationSeconds) && (globalDurationSeconds ?? 0) > 0
+      ? globalDurationSeconds
+      : sameTrack ? previous?.globalDurationSeconds : undefined;
+  const safeGlobalPosition =
+    Number.isFinite(globalPositionSeconds) && (globalPositionSeconds ?? -1) >= 0
+      ? globalPositionSeconds
+      : sameTrack ? previous?.globalPositionSeconds : undefined;
+  const fraction = safeGlobalDuration && safeGlobalPosition !== undefined
+    ? Math.max(0, Math.min(1, safeGlobalPosition / safeGlobalDuration))
+    : safeDuration ? boundedPosition / safeDuration : 0;
+  const label = safeDuration
+    ? `${formatAudioTime(boundedPosition)} / ${formatAudioTime(safeDuration)}`
+    : formatAudioTime(boundedPosition);
+  const trackPositions = {
+    ...previous?.trackPositions,
+    ...(trackId ? { [trackId]: boundedPosition } : {}),
+  };
+
+  return [
+    ...progress.filter((item) => !(item.bookId === bookId && item.kind === "audio")),
+    {
+      bookId,
+      kind: "audio",
+      fraction,
+      label,
+      positionSeconds: boundedPosition,
+      ...(safeDuration ? { durationSeconds: safeDuration } : {}),
+      ...(trackId ? { trackId } : {}),
+      ...(Object.keys(trackPositions).length ? { trackPositions } : {}),
+      ...(safeGlobalPosition !== undefined ? { globalPositionSeconds: safeGlobalPosition } : {}),
+      ...(safeGlobalDuration ? { globalDurationSeconds: safeGlobalDuration } : {}),
+      updatedAt: now,
+    },
+  ];
+}
+
+/** Recomputes a saved bookmark's book-wide position after audio tracks are appended or reordered. */
+export function withAudioTrackLayout(
+  progress: readonly Progress[],
+  bookId: string,
+  tracks: readonly BookFile[],
+  now: number,
+): Progress[] {
+  const previous = progress.find((item) => item.bookId === bookId && item.kind === "audio");
+  if (!previous || !tracks.length) return [...progress];
+  const savedTrackIndex = previous.trackId ? tracks.findIndex((track) => track.id === previous.trackId) : 0;
+  const missingSavedTrack = previous.trackId !== undefined && savedTrackIndex < 0;
+  const currentTrackIndex = missingSavedTrack ? 0 : savedTrackIndex;
+  const currentTrack = tracks[currentTrackIndex];
+  if (!currentTrack) return [...progress];
+  const position = missingSavedTrack ? 0 : previous.positionSeconds;
+  const duration = missingSavedTrack
+    ? currentTrack.durationSeconds
+    : currentTrack.durationSeconds ?? previous.durationSeconds;
+  const durations = tracks.map((track) => track.durationSeconds);
+  const canCalculateGlobal = position !== undefined && durations.every(
+    (item) => typeof item === "number" && Number.isFinite(item) && item > 0,
+  );
+  const globalDurationSeconds = canCalculateGlobal
+    ? durations.reduce<number>((sum, item) => sum + (item ?? 0), 0)
+    : undefined;
+  const boundedPosition = position === undefined
+    ? undefined
+    : duration && duration > 0 ? Math.min(Math.max(0, position), duration) : Math.max(0, position);
+  const globalPositionSeconds = globalDurationSeconds && boundedPosition !== undefined
+    ? durations.slice(0, currentTrackIndex).reduce<number>((sum, item) => sum + (item ?? 0), 0) + boundedPosition
+    : undefined;
+  const safeDuration = duration && duration > 0 ? duration : undefined;
+  const fraction = globalDurationSeconds && globalPositionSeconds !== undefined
+    ? globalPositionSeconds / globalDurationSeconds
+    : safeDuration && boundedPosition !== undefined
+      ? boundedPosition / safeDuration
+      : previous.fraction;
+  const updated: Progress = {
+    ...previous,
+    fraction,
+    ...(currentTrack.id ? { trackId: currentTrack.id } : {}),
+    ...(boundedPosition !== undefined ? { positionSeconds: boundedPosition } : {}),
+    ...(safeDuration ? { durationSeconds: safeDuration } : {}),
+    ...(globalPositionSeconds !== undefined ? { globalPositionSeconds } : {}),
+    ...(globalDurationSeconds ? { globalDurationSeconds } : {}),
+    ...(safeDuration && boundedPosition !== undefined
+      ? { label: `${formatAudioTime(boundedPosition)} / ${formatAudioTime(safeDuration)}` }
+      : {}),
+    updatedAt: now,
+  };
+  if (globalPositionSeconds === undefined) delete updated.globalPositionSeconds;
+  if (globalDurationSeconds === undefined) delete updated.globalDurationSeconds;
+  return [...progress.filter((item) => !(item.bookId === bookId && item.kind === "audio")), updated];
 }
 
 /** The progress kinds a set of formats can have. */

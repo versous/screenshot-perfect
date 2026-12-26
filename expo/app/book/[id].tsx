@@ -132,6 +132,15 @@ export default function BookScreen() {
           />
         ) : null}
       </View>
+      {hasAudio(book) && !book.sample ? (
+        <NBButton
+          label={`Gérer les chapitres audio (${book.files.filter((file) => ["MP3", "M4A", "M4B", "WAV", "AAC"].includes(file.format)).length})`}
+          icon="list.bullet"
+          tone="card"
+          onPress={() => router.push({ pathname: "/audio-import", params: { bookId: book.id } })}
+          outerClassName="mt-item"
+        />
+      ) : null}
 
       <View className="gap-item pt-group">
         {book.readProgress !== undefined ? (

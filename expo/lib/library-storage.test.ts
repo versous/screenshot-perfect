@@ -7,6 +7,7 @@ import {
   type KeyValueStorage,
   type StoredLibrary,
 } from "./library-storage";
+import { normalizeAudioPlaybackRate } from "./catalog";
 
 class MemoryStorage implements KeyValueStorage {
   values = new Map<string, string>();
@@ -135,6 +136,159 @@ describe("versioned local library storage", () => {
     });
   });
 
+  test("persists audio seconds separately from the read progression", async () => {
+    const storage = new MemoryStorage();
+    const persistence = createLibraryStorage(storage);
+    const loaded = await persistence.load();
+    await persistence.save({
+      ...loaded,
+      data: {
+        ...loaded.data,
+        books: [oldBook],
+        files: [
+          {
+            id: "audio-1",
+            bookId: oldBook.id,
+            format: "M4B",
+            name: "Candide.m4b",
+            size: 456,
+            importedAt: 789,
+            availability: "available",
+            uri: "doc:books/audio-1.m4b",
+          },
+        ],
+        progress: [
+          { bookId: oldBook.id, kind: "read", fraction: 0.3, label: "epubcfi(/6/8)", updatedAt: 10 },
+          {
+            bookId: oldBook.id,
+            kind: "audio",
+            fraction: 0.25,
+            label: "15:00 / 1:00:00",
+            positionSeconds: 900,
+            durationSeconds: 3600,
+            trackId: "track-1",
+            trackPositions: { "track-1": 900, "track-2": 300 },
+            updatedAt: 20,
+          },
+        ],
+      },
+    });
+
+    const restarted = await createLibraryStorage(storage).load();
+    expect(restarted.data.progress).toEqual([
+      { bookId: oldBook.id, kind: "read", fraction: 0.3, label: "epubcfi(/6/8)", updatedAt: 10 },
+      {
+        bookId: oldBook.id,
+        kind: "audio",
+        fraction: 0.25,
+        label: "15:00 / 1:00:00",
+        positionSeconds: 900,
+        durationSeconds: 3600,
+        trackId: "track-1",
+        trackPositions: { "track-1": 900, "track-2": 300 },
+        updatedAt: 20,
+      },
+    ]);
+  });
+
+  test("loads multi-track metadata and chapter bookmarks without changing the storage schema", async () => {
+    const storage = new MemoryStorage();
+    storage.values.set(
+      LIBRARY_STORAGE_KEYS.current,
+      JSON.stringify({
+        schemaVersion: 2,
+        state: {
+          ...EMPTY_LIBRARY,
+          data: {
+            ...EMPTY_LIBRARY.data,
+            books: [oldBook],
+            files: [{
+              id: "track-1",
+              bookId: oldBook.id,
+              format: "MP3",
+              name: "01 Intro.mp3",
+              chapterTitle: "Introduction",
+              order: 0,
+              durationSeconds: 60,
+              size: 10,
+              importedAt: 123,
+              availability: "available",
+              uri: "doc:books/track-1.mp3",
+            }],
+            progress: [{
+              bookId: oldBook.id,
+              kind: "audio",
+              fraction: 0.5,
+              positionSeconds: 30,
+              durationSeconds: 60,
+              trackId: "track-1",
+              globalPositionSeconds: 30,
+              globalDurationSeconds: 60,
+              updatedAt: 456,
+            }],
+          },
+        },
+      }),
+    );
+
+    const loaded = await createLibraryStorage(storage).load();
+    expect(loaded.data.files[0]).toMatchObject({ chapterTitle: "Introduction", order: 0, durationSeconds: 60 });
+    expect(loaded.data.progress[0]).toMatchObject({
+      positionSeconds: 30,
+      trackId: "track-1",
+      globalPositionSeconds: 30,
+      globalDurationSeconds: 60,
+    });
+  });
+
+  test("ignores invalid optional chapter metadata while preserving legacy audio progress", async () => {
+    const storage = new MemoryStorage();
+    storage.values.set(
+      LIBRARY_STORAGE_KEYS.current,
+      JSON.stringify({
+        schemaVersion: 2,
+        state: {
+          ...EMPTY_LIBRARY,
+          data: {
+            ...EMPTY_LIBRARY.data,
+            books: [oldBook],
+            files: [{
+              id: "legacy-audio",
+              bookId: oldBook.id,
+              format: "M4B",
+              name: "Candide.m4b",
+              chapterTitle: 42,
+              order: -1,
+              durationSeconds: "unknown",
+              size: 12,
+              importedAt: 123,
+              availability: "available",
+              uri: "doc:books/old.m4b",
+            }],
+            progress: [{
+              bookId: oldBook.id,
+              kind: "audio",
+              fraction: 0.25,
+              positionSeconds: 900,
+              durationSeconds: 3600,
+              trackId: 12,
+              globalPositionSeconds: -1,
+              updatedAt: 456,
+            }],
+          },
+        },
+      }),
+    );
+
+    const loaded = await createLibraryStorage(storage).load();
+    expect(loaded.data.files[0]).not.toHaveProperty("chapterTitle");
+    expect(loaded.data.files[0]).not.toHaveProperty("order");
+    expect(loaded.data.files[0]).not.toHaveProperty("durationSeconds");
+    expect(loaded.data.progress[0]).toMatchObject({ positionSeconds: 900, durationSeconds: 3600 });
+    expect(loaded.data.progress[0]).not.toHaveProperty("trackId");
+    expect(loaded.data.progress[0]).not.toHaveProperty("globalPositionSeconds");
+  });
+
   test("persists edited book metadata, collection membership and collection names after restart", async () => {
     const storage = new MemoryStorage();
     const persistence = createLibraryStorage(storage);
@@ -167,6 +321,50 @@ describe("versioned local library storage", () => {
       collectionIds: ["collection-1"],
     });
     expect(restarted.data.collections).toEqual([{ id: "collection-1", name: "À relire", createdAt: 456 }]);
+  });
+
+  test("persists independent audio speed preferences per book across restart", async () => {
+    const storage = new MemoryStorage();
+    const persistence = createLibraryStorage(storage);
+    const loaded = await persistence.load();
+    const saved: StoredLibrary = {
+      ...loaded,
+      data: {
+        ...loaded.data,
+        books: [
+          { ...oldBook, audioPlaybackRate: 1.75 },
+          { ...oldBook, id: "book-2", audioPlaybackRate: 0.75 },
+        ],
+        files: [
+          { id: "audio-1", bookId: "book-1", format: "M4B", name: "one.m4b", size: 100, importedAt: 1, availability: "available", uri: "doc:books/one.m4b" },
+          { id: "audio-2", bookId: "book-2", format: "MP3", name: "two.mp3", size: 100, importedAt: 1, availability: "available", uri: "doc:books/two.mp3" },
+        ],
+        progress: [{ bookId: "book-1", kind: "read", fraction: 0.4, label: "epubcfi(/6/8)", updatedAt: 1 }],
+      },
+    };
+    await persistence.save(saved);
+
+    const restarted = await createLibraryStorage(storage).load();
+    expect(restarted.data.books.map((book) => book.audioPlaybackRate)).toEqual([1.75, 0.75]);
+    expect(restarted.data.progress).toEqual(saved.data.progress);
+  });
+
+  test("discards an invalid saved audio speed and falls back to 1x without invalidating the library", async () => {
+    const storage = new MemoryStorage();
+    storage.values.set(
+      LIBRARY_STORAGE_KEYS.current,
+      JSON.stringify({
+        schemaVersion: 2,
+        state: {
+          ...EMPTY_LIBRARY,
+          data: { ...EMPTY_LIBRARY.data, books: [{ ...oldBook, audioPlaybackRate: 1.1 }] },
+        },
+      }),
+    );
+
+    const restarted = await createLibraryStorage(storage).load();
+    expect(restarted.data.books[0].audioPlaybackRate).toBeUndefined();
+    expect(normalizeAudioPlaybackRate(restarted.data.books[0].audioPlaybackRate)).toBe(1);
   });
 
   test("rejects collection memberships that point to an unknown collection", async () => {

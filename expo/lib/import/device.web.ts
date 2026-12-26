@@ -1,5 +1,7 @@
 import * as Picker from "expo-document-picker";
 
+import { isAudio, type Format } from "../catalog";
+
 export type Picked = {
   name: string;
   size: number | undefined;
@@ -60,16 +62,24 @@ function dataUri(bytes: Uint8Array, mime: string): string {
   return `data:${mime};base64,${btoa(binary)}`;
 }
 
-export async function pickFile(imagesOnly = false): Promise<Picked | null> {
+export async function pickFiles(type: "any" | "image" | "audio" = "any", multiple = false): Promise<Picked[]> {
   const result = await Picker.getDocumentAsync({
-    type: imagesOnly ? "image/*" : "*/*",
+    type: type === "image" ? "image/*" : type === "audio" ? "audio/*" : "*/*",
     copyToCacheDirectory: false,
-    multiple: false,
+    multiple,
   });
-  const asset = result.canceled ? undefined : result.assets[0];
-  return asset
-    ? { name: asset.name, size: asset.size ?? asset.file?.size, mime: asset.mimeType, uri: asset.uri, file: asset.file }
-    : null;
+  if (result.canceled) return [];
+  return result.assets.map((asset) => ({
+    name: asset.name,
+    size: asset.size ?? asset.file?.size,
+    mime: asset.mimeType,
+    uri: asset.uri,
+    file: asset.file,
+  }));
+}
+
+export async function pickFile(imagesOnly = false): Promise<Picked | null> {
+  return (await pickFiles(imagesOnly ? "image" : "any"))[0] ?? null;
 }
 
 export async function readBytes(picked: Picked): Promise<Uint8Array> {
@@ -201,6 +211,69 @@ export async function hasStoredFile(path: string | null): Promise<boolean> {
   } finally {
     database.close();
   }
+}
+
+export async function openStoredAudio(
+  path: string | null,
+  format: Format,
+): Promise<{ uri: string; release: () => void }> {
+  if (!isAudio(format)) {
+    throw new Error("Le format de ce fichier n’est pas pris en charge par le lecteur audio.");
+  }
+  const id = path ? storedId(path) : null;
+  if (!id) {
+    throw new Error("Le fichier audio est introuvable dans le stockage du navigateur. Réimportez-le depuis la bibliothèque.");
+  }
+
+  const database = await openDatabase();
+  let metadata: StoredMetadata | undefined;
+  let chunks: Chunk[];
+  try {
+    const transaction = database.transaction([FILES, CHUNKS], "readonly");
+    const metadataRequest = transaction.objectStore(FILES).get(id);
+    const chunksRequest = transaction.objectStore(CHUNKS).getAll(
+      IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]),
+    );
+    const [readMetadata, readChunks] = await Promise.all([
+      new Promise<StoredMetadata | undefined>((resolve, reject) => {
+        metadataRequest.onsuccess = () => resolve(metadataRequest.result as StoredMetadata | undefined);
+        metadataRequest.onerror = () => reject(metadataRequest.error ?? new Error("Impossible de lire le fichier audio dans le navigateur."));
+      }),
+      new Promise<Chunk[]>((resolve, reject) => {
+        chunksRequest.onsuccess = () => resolve(chunksRequest.result as Chunk[]);
+        chunksRequest.onerror = () => reject(chunksRequest.error ?? new Error("Impossible de lire les fragments du fichier audio."));
+      }),
+      transactionDone(transaction),
+    ] as const);
+    metadata = readMetadata;
+    chunks = readChunks;
+  } finally {
+    database.close();
+  }
+
+  if (!metadata || metadata.chunks < 1) {
+    throw new Error("Le fichier audio est introuvable dans le stockage du navigateur. Réimportez-le depuis la bibliothèque.");
+  }
+  if (chunks.length !== metadata.chunks) {
+    throw new Error("Le fichier audio est incomplet ou endommagé. Réimportez-le depuis la bibliothèque.");
+  }
+  const fallbackMime: Record<Extract<Format, "MP3" | "M4A" | "M4B" | "WAV" | "AAC">, string> = {
+    MP3: "audio/mpeg",
+    M4A: "audio/mp4",
+    M4B: "audio/mp4",
+    WAV: "audio/wav",
+    AAC: "audio/aac",
+  };
+  const mime = metadata.mime.startsWith("audio/") ? metadata.mime : fallbackMime[format] ?? "application/octet-stream";
+  const blob = new Blob(
+    chunks.sort((a, b) => a.index - b.index).map((chunk) => chunk.value),
+    { type: mime },
+  );
+  if (blob.size !== metadata.size) {
+    throw new Error("Le fichier audio est incomplet ou endommagé. Réimportez-le depuis la bibliothèque.");
+  }
+  const uri = URL.createObjectURL(blob);
+  return { uri, release: () => URL.revokeObjectURL(uri) };
 }
 
 export function resolveStored(path: string): string {

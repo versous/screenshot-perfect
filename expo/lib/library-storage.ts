@@ -1,4 +1,5 @@
 import type { Activity, BookFile, BookRecord, Collection, Format, LibraryData, Progress, Tone } from "./catalog";
+import { isAudio, isAudioPlaybackRate } from "./catalog";
 import type { LanguageChoice } from "./i18n/translate";
 
 export type ReaderTheme = "clair" | "sombre" | "sepia";
@@ -55,6 +56,8 @@ const isString = (value: unknown): value is string => typeof value === "string";
 const isNullableString = (value: unknown): value is string | null => value === null || isString(value);
 const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every(isString);
+const isAudioTrackPositions = (value: unknown): value is Record<string, number> =>
+  isRecord(value) && Object.values(value).every((position) => isFiniteNumber(position) && position >= 0);
 const FORMATS: readonly Format[] = ["EPUB", "PDF", "CBZ", "MP3", "M4A", "M4B", "WAV", "AAC"];
 const TONES: readonly Tone[] = ["sun", "tangerine", "teal", "magenta"];
 const AVAILABILITY: readonly FileAvailability[] = ["available", "missing", "example"];
@@ -74,6 +77,16 @@ function isBookRecord(value: unknown): value is BookRecord {
     isStringArray(value.collectionIds) &&
     (value.sample === undefined || typeof value.sample === "boolean")
   );
+}
+
+function normalizeBookRecord(value: unknown): BookRecord | null {
+  if (!isRecord(value)) return null;
+  let record: Record<string, unknown> = value;
+  if (record.audioPlaybackRate !== undefined && !isAudioPlaybackRate(record.audioPlaybackRate)) {
+    const { audioPlaybackRate: _invalidRate, ...withoutInvalidRate } = record;
+    record = withoutInvalidRate;
+  }
+  return isBookRecord(record) ? record : null;
 }
 
 function migrateFile(value: unknown, books: readonly BookRecord[], version: 1 | 2): BookFile {
@@ -111,10 +124,56 @@ function migrateFile(value: unknown, books: readonly BookRecord[], version: 1 | 
     bookId: record.bookId,
     format: record.format as Format,
     name: record.name,
+    ...(isAudio(record.format as Format) && typeof record.chapterTitle === "string" && record.chapterTitle.trim()
+      ? { chapterTitle: record.chapterTitle.trim() }
+      : {}),
+    ...(isAudio(record.format as Format) && Number.isInteger(record.order) && (record.order as number) >= 0
+      ? { order: record.order as number }
+      : {}),
+    ...(isAudio(record.format as Format) && isFiniteNumber(record.durationSeconds) && record.durationSeconds > 0
+      ? { durationSeconds: record.durationSeconds }
+      : {}),
     size: record.size,
     uri: record.uri,
     importedAt,
     availability: availability as FileAvailability,
+  };
+}
+
+function migrateProgress(value: unknown): Progress {
+  if (
+    !isRecord(value) ||
+    !isString(value.bookId) ||
+    (value.kind !== "read" && value.kind !== "audio") ||
+    !isFiniteNumber(value.fraction) ||
+    value.fraction < 0 ||
+    value.fraction > 1 ||
+    (value.label !== undefined && !isString(value.label)) ||
+    (value.positionSeconds !== undefined && (!isFiniteNumber(value.positionSeconds) || value.positionSeconds < 0)) ||
+    (value.durationSeconds !== undefined && (!isFiniteNumber(value.durationSeconds) || value.durationSeconds <= 0)) ||
+    (value.trackPositions !== undefined && (value.kind !== "audio" || !isAudioTrackPositions(value.trackPositions))) ||
+    !isFiniteNumber(value.updatedAt)
+  ) {
+    throw new LibraryStorageError("Les progressions de lecture de la bibliothèque sont invalides.");
+  }
+  return {
+    bookId: value.bookId,
+    kind: value.kind,
+    fraction: value.fraction,
+    ...(typeof value.label === "string" ? { label: value.label } : {}),
+    ...(isFiniteNumber(value.positionSeconds) ? { positionSeconds: value.positionSeconds } : {}),
+    ...(isFiniteNumber(value.durationSeconds) ? { durationSeconds: value.durationSeconds } : {}),
+    ...(value.kind === "audio" && typeof value.trackId === "string" && value.trackId ? { trackId: value.trackId } : {}),
+    ...(value.kind === "audio" && isAudioTrackPositions(value.trackPositions)
+      ? { trackPositions: value.trackPositions }
+      : {}),
+    ...(value.kind === "audio" && isFiniteNumber(value.globalPositionSeconds) && value.globalPositionSeconds >= 0
+      ? { globalPositionSeconds: value.globalPositionSeconds }
+      : {}),
+    ...(value.kind === "audio" && isFiniteNumber(value.globalDurationSeconds) && value.globalDurationSeconds > 0
+      ? { globalDurationSeconds: value.globalDurationSeconds }
+      : {}),
+    updatedAt: value.updatedAt,
   };
 }
 
@@ -124,27 +183,18 @@ function parseState(value: unknown, version: 1 | 2): StoredLibrary {
   }
   const data = value.data;
   const readerFontSize = value.readerFontSize === undefined ? EMPTY_LIBRARY.readerFontSize : value.readerFontSize;
-  if (!Array.isArray(data.books) || !data.books.every(isBookRecord)) {
+  if (!Array.isArray(data.books)) {
     throw new LibraryStorageError("La liste des livres de la bibliothèque est invalide.");
   }
-  if (!Array.isArray(data.files)) throw new LibraryStorageError("La liste des fichiers de la bibliothèque est invalide.");
-  const files = data.files.map((file) => migrateFile(file, data.books as BookRecord[], version));
-  if (
-    !Array.isArray(data.progress) ||
-    !data.progress.every(
-      (item: unknown) =>
-        isRecord(item) &&
-        isString(item.bookId) &&
-        (item.kind === "read" || item.kind === "audio") &&
-        isFiniteNumber(item.fraction) &&
-        item.fraction >= 0 &&
-        item.fraction <= 1 &&
-        (item.label === undefined || isString(item.label)) &&
-        isFiniteNumber(item.updatedAt),
-    )
-  ) {
-    throw new LibraryStorageError("Les progressions de lecture de la bibliothèque sont invalides.");
+  const parsedBooks = data.books.map(normalizeBookRecord);
+  if (parsedBooks.some((book) => book === null)) {
+    throw new LibraryStorageError("La liste des livres de la bibliothèque est invalide.");
   }
+  const books = parsedBooks.filter((book): book is BookRecord => book !== null);
+  if (!Array.isArray(data.files)) throw new LibraryStorageError("La liste des fichiers de la bibliothèque est invalide.");
+  const files = data.files.map((file) => migrateFile(file, books, version));
+  if (!Array.isArray(data.progress)) throw new LibraryStorageError("Les progressions de lecture de la bibliothèque sont invalides.");
+  const progress = data.progress.map(migrateProgress);
   if (
     !Array.isArray(data.collections) ||
     !data.collections.every(
@@ -154,13 +204,13 @@ function parseState(value: unknown, version: 1 | 2): StoredLibrary {
   ) {
     throw new LibraryStorageError("Les collections de la bibliothèque sont invalides.");
   }
-  const bookIds = new Set((data.books as BookRecord[]).map((book) => book.id));
+  const bookIds = new Set(books.map((book) => book.id));
   const collectionIds = new Set((data.collections as Collection[]).map((collection) => collection.id));
   if (
     new Set(files.map((file) => file.id)).size !== files.length ||
     files.some((file) => !bookIds.has(file.bookId)) ||
-    (data.progress as Progress[]).some((item) => !bookIds.has(item.bookId)) ||
-    (data.books as BookRecord[]).some((book) => book.collectionIds.some((id) => !collectionIds.has(id)))
+    progress.some((item) => !bookIds.has(item.bookId)) ||
+    books.some((book) => book.collectionIds.some((id) => !collectionIds.has(id)))
   ) {
     throw new LibraryStorageError("Les liens entre livres, fichiers et collections sont incohérents.");
   }
@@ -190,9 +240,9 @@ function parseState(value: unknown, version: 1 | 2): StoredLibrary {
   }
   return {
     data: {
-      books: data.books,
+      books,
       files,
-      progress: data.progress as Progress[],
+      progress,
       collections: data.collections as Collection[],
     },
     activity: value.activity as Activity[],

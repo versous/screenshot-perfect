@@ -23,6 +23,14 @@
     },
     "plugins": [
       "./plugins/lovable-android-min-sdk",
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": true,
+          "recordAudioAndroid": false,
+          "microphonePermission": false
+        }
+      ],
       "expo-router",
       "expo-asset",
       "expo-status-bar",
@@ -31,8 +39,7 @@
       "expo-font"
     ],
     "android": {
-      "package": "app.p98e7e5ee020c4adc9a43adff6e4a38ef",
-      "versionCode": 2
+      "package": "app.p98e7e5ee020c4adc9a43adff6e4a38ef"
     },
     "extra": {
       "router": {
